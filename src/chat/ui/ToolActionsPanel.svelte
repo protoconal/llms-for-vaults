@@ -166,7 +166,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .overview-label {
     color: var(--text-muted);
@@ -184,7 +184,7 @@
   .guard-toggle, .reset-all-btn, .reset-btn {
     height: auto;
     padding: 3px 8px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .guard-toggle { margin-left: auto; }
   .guard-toggle.bypassed {
@@ -199,7 +199,7 @@
     justify-content: space-between;
     gap: 8px;
     padding-top: 2px;
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .tool-list {
     display: flex;
@@ -234,7 +234,7 @@
     gap: 6px;
   }
   .tool-name {
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
     overflow-wrap: anywhere;
   }
   .tool-desc {
@@ -242,7 +242,7 @@
     overflow-wrap: anywhere;
   }
   .tool-meta {
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .tool-control {
     flex: none;
@@ -250,14 +250,14 @@
   .tool-control select {
     height: auto;
     padding: 3px 24px 3px 8px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .empty-external {
     margin: 0;
   }
   .muted {
     color: var(--text-muted);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
 
   .pill {
@@ -265,7 +265,7 @@
     align-items: center;
     padding: 1px 6px;
     border-radius: 999px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     line-height: 1.3;
     border: 1px solid var(--background-modifier-border);
     color: var(--text-muted);

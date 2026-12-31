@@ -34,7 +34,7 @@
 
 <style>
   .question { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-height: 40%; overflow-y: auto; overflow-wrap: anywhere; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; }
-  .question p { margin: 0; color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .question p { margin: 0; color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
   .question textarea { width: 100%; }
   .question label { display: block; }
   .actions { align-self: stretch; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }

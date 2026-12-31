@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 const { MODEL_KINDS, applyModelSelection, fetchProviderModels, validateProvider, modelChoiceValue, selectModel } = require("./model-providers");
 const { saveSetting } = require("./save-setting");
 const { clearProviderSecret, matchingSecrets, providerCandidates, providerCredential } = require("./secrets");
-const { addOrderDropdown, credentialControls } = require("./credential-controls");
+const { credentialControls, globalCredentialOrder } = require("./credential-controls");
 const { t } = require("../shared/i18n");
 
 class DiscoverModelsModal extends Modal {
@@ -115,6 +115,7 @@ class ProviderModal extends Modal {
   }
   onOpen() {
     const provider = this.provider;
+    this.modalEl?.addClass?.("llms-provider-modal");
     this.titleEl.setText(t("settings.providers.providerModalTitle"));
     new Setting(this.contentEl).setName(t("settings.providers.providerNameName"))
       .addText(text => text.setValue(provider.name).onChange(value => { provider.name = value.trim(); }));
@@ -135,10 +136,11 @@ class ProviderModal extends Modal {
     });
     for (const [kind, label] of [["chat", t("settings.providers.chatModelsName")], ["embedding", t("settings.providers.embeddingModelsName")]]) {
       const property = `${kind}Models`;
-      new Setting(this.contentEl).setName(label).setDesc(t("settings.providers.modelListDesc"))
+      const field = new Setting(this.contentEl).setName(label).setDesc(t("settings.providers.modelListDesc"))
         .addTextArea(text => text.setValue(provider[property].join("\n")).onChange(value => {
           provider[property] = value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         }));
+      field.settingEl?.addClass?.("llms-textarea-setting");
     }
     const status = new Setting(this.contentEl);
     status.addButton(button => button.setButtonText(t("settings.providers.save")).setCta().onClick(async () => {
@@ -177,13 +179,15 @@ function providersTab(el, plugin, refresh) {
   new Setting(el).setName(t("settings.providers.heading")).setHeading()
     .setDesc(t("settings.providers.headingDesc"));
   el.createDiv({ cls: "llms-notice", text: t("settings.providers.keyStorageNotice") });
-  addOrderDropdown(new Setting(el).setName(t("settings.credentials.globalOrderName")).setDesc(t("settings.credentials.globalOrderDesc")),
-    { value: plugin.settings.credentialOrder, allowGlobal: false, onChange: async order => {
+  globalCredentialOrder(el, {
+    getOrder: () => plugin.settings.credentialOrder,
+    onChange: async order => {
       try {
         await saveSetting(plugin, "credentialOrder", order);
         plugin.refreshCredentials?.();
       } catch (error) { new Notice(t("settings.credentials.orderNotSaved", { error: error.message }), 10000); }
-    } });
+    }
+  });
   new Setting(el).setName(t("settings.providers.addProviderName"))
     .addButton(button => button.setButtonText(t("settings.providers.addProviderButton")).onClick(() => new ProviderModal(plugin.app, plugin, null, refresh).open()));
   for (const provider of plugin.settings.modelProviders) {

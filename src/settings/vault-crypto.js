@@ -14,6 +14,7 @@ const MIN_ITERATIONS = 100000;
 const MAX_ITERATIONS = 10000000;
 const CHECK_TEXT = "llms-for-vaults";
 const CHECK_CONTEXT = "check";
+const KEY_FILE_PREFIX = "llms-key-v1:";
 const ABSOLUTE_PATH = /^(?:[A-Za-z]:[\\/]|[\\/]|~[\\/])/;
 
 const encoder = new TextEncoder();
@@ -47,9 +48,39 @@ function generatePassword() {
   return toBase64(randomBytes(32)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
-async function deriveKey(password, salt, iterations) {
+function generateVaultId() {
+  if (typeof globalThis.crypto?.randomUUID === "function") return globalThis.crypto.randomUUID();
+  return toBase64(randomBytes(16)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+// Binds the PBKDF2 salt to the vault's unique ID so identical passwords and salts still yield distinct keys per vault.
+async function effectiveSalt(salt, vaultId) {
+  if (!vaultId) return salt;
+  const separator = encoder.encode(`:${vaultId}`);
+  const combined = new Uint8Array(salt.length + separator.length);
+  combined.set(salt, 0);
+  combined.set(separator, salt.length);
+  return new Uint8Array(await subtle().digest("SHA-256", combined));
+}
+
+function formatKeyFile(rawKey, vaultId) {
+  const encoded = toBase64(rawKey);
+  return vaultId ? `${KEY_FILE_PREFIX}${vaultId}:${encoded}` : `${KEY_FILE_PREFIX}${encoded}`;
+}
+
+function parseKeyFile(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed.startsWith(KEY_FILE_PREFIX)) return { kind: "password", value: trimmed };
+  const body = trimmed.slice(KEY_FILE_PREFIX.length);
+  const colon = body.lastIndexOf(":");
+  if (colon === -1) return { kind: "key", vaultId: "", value: body };
+  return { kind: "key", vaultId: body.slice(0, colon), value: body.slice(colon + 1) };
+}
+
+async function deriveKey(password, salt, iterations, vaultId = "") {
+  const boundSalt = await effectiveSalt(salt, vaultId);
   const material = await subtle().importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveKey"]);
-  return subtle().deriveKey({ name: "PBKDF2", hash: "SHA-256", salt, iterations }, material,
+  return subtle().deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: boundSalt, iterations }, material,
     { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
 }
 
@@ -147,7 +178,7 @@ class VaultEncryption {
 
   async keyFromPassword(password, config = this.config()) {
     if (!password) throw new Error(t("settings.encryption.error.enterPassword"));
-    return deriveKey(password, fromBase64(config.salt), config.iterations);
+    return deriveKey(password, fromBase64(config.salt), config.iterations, config.vaultId || "");
   }
 
   async verify(key, config = this.config()) {
@@ -180,7 +211,22 @@ class VaultEncryption {
     return this.unlockWithKey(await this.keyFromPassword(password), source);
   }
 
-  // Tries the remembered key, then the password file. Returns true when unlocked.
+  // Unlocks from a key file holding either the exported raw key (`llms-key-v1:...`) or the plain password.
+  async unlockWithKeyFile(text, source = "file") {
+    const parsed = parseKeyFile(text);
+    if (!parsed.value) throw new Error(t("settings.encryption.error.keyFileMissing"));
+    if (parsed.kind === "key") {
+      const config = this.config();
+      if (parsed.vaultId && config.vaultId && parsed.vaultId !== config.vaultId) {
+        throw new Error(t("settings.encryption.error.wrongVaultKeyFile"));
+      }
+      const key = await subtle().importKey("raw", fromBase64(parsed.value), "AES-GCM", true, ["encrypt", "decrypt"]);
+      return this.unlockWithKey(key, source);
+    }
+    return this.unlockWithPassword(parsed.value, source);
+  }
+
+  // Tries the remembered key, then the password/key file. Returns true when unlocked.
   async autoUnlock() {
     if (!this.locked) return this.enabled;
     const remembered = this.rememberedKey();
@@ -191,12 +237,12 @@ class VaultEncryption {
         return true;
       } catch { /* A key remembered before a password change no longer applies. */ }
     }
-    const password = await this.readKeyFile().catch(() => "");
-    if (password) {
+    const content = await this.readKeyFile().catch(() => "");
+    if (content) {
       try {
-        await this.unlockWithPassword(password, "file");
+        await this.unlockWithKeyFile(content, "file");
         return true;
-      } catch { /* A password file that does not match is ignored; the user is asked instead. */ }
+      } catch { /* A key file that does not match is ignored; the user is asked for the password instead. */ }
     }
     return false;
   }
@@ -206,24 +252,28 @@ class VaultEncryption {
     if (this.enabled) throw new Error(t("settings.encryption.error.alreadyOn"));
     if (!password) throw new Error(t("settings.encryption.error.enterPassword"));
     const salt = randomBytes(16);
-    const key = await deriveKey(password, salt, this.iterations);
+    const vaultId = generateVaultId();
+    const key = await deriveKey(password, salt, this.iterations, vaultId);
     this.getSettings().vaultEncryption = { version: VERSION, kdf: "PBKDF2-SHA256", iterations: this.iterations,
-      salt: toBase64(salt), check: await seal(key, CHECK_TEXT, CHECK_CONTEXT) };
+      vaultId, salt: toBase64(salt), check: await seal(key, CHECK_TEXT, CHECK_CONTEXT) };
     this.key = key;
     this.unlockedBy = "password";
     this.sealedCache.clear();
     this.unreadable.clear();
   }
 
-  // Re-encrypts everything under a new password. The old remembered key is replaced if one was remembered.
+  // Re-encrypts everything under a new password while keeping the vault's unique ID. The old remembered key is
+  // replaced if one was remembered.
   async changePassword(password) {
     if (!this.key) throw new Error(t("settings.encryption.error.unlockFirst"));
     if (!password) throw new Error(t("settings.encryption.error.enterPassword"));
     const remembered = this.isRemembered();
+    const previous = this.getSettings().vaultEncryption;
+    const vaultId = previous?.vaultId || generateVaultId();
     const salt = randomBytes(16);
-    const key = await deriveKey(password, salt, this.iterations);
+    const key = await deriveKey(password, salt, this.iterations, vaultId);
     this.getSettings().vaultEncryption = { version: VERSION, kdf: "PBKDF2-SHA256", iterations: this.iterations,
-      salt: toBase64(salt), check: await seal(key, CHECK_TEXT, CHECK_CONTEXT) };
+      vaultId, salt: toBase64(salt), check: await seal(key, CHECK_TEXT, CHECK_CONTEXT) };
     this.key = key;
     this.sealedCache.clear();
     if (remembered) await this.remember(true);
@@ -311,6 +361,56 @@ class VaultEncryption {
     return false;
   }
 
+  // Checks whether the configured key file exists and matches the current vault encryption configuration.
+  // Never modifies the file or unlocked state.
+  async verifyKeyFile() {
+    const location = this.keyFileLocation();
+    if (location.kind === "none") return { ok: false, reason: "noPath" };
+    if (location.kind === "error") return { ok: false, reason: location.error };
+    const content = await this.readKeyFile();
+    if (!content) return { ok: false, reason: "missing" };
+    const parsed = parseKeyFile(content);
+    if (!parsed.value) return { ok: false, reason: "missing" };
+    const config = this.config();
+    if (parsed.kind === "key") {
+      if (parsed.vaultId && config.vaultId && parsed.vaultId !== config.vaultId) {
+        return { ok: false, reason: "wrongVault" };
+      }
+      try {
+        const key = await subtle().importKey("raw", fromBase64(parsed.value), "AES-GCM", true, ["encrypt", "decrypt"]);
+        return (await this.verify(key, config)) ? { ok: true, kind: "key" } : { ok: false, reason: "mismatch" };
+      } catch { return { ok: false, reason: "mismatch" }; }
+    }
+    try {
+      const key = await this.keyFromPassword(parsed.value, config);
+      return (await this.verify(key, config)) ? { ok: true, kind: "password" } : { ok: false, reason: "mismatch" };
+    } catch { return { ok: false, reason: "mismatch" }; }
+  }
+
+  // Writes the current derived encryption key (bound to this vault's ID) to the configured key file, overwriting
+  // any previous file so it stays in sync with the password.
+  async writeKeyFile() {
+    if (!this.key) throw new Error(t("settings.encryption.error.unlockFirst"));
+    const location = this.keyFileLocation();
+    if (location.kind === "none") throw new Error(t("settings.encryption.error.noKeyFilePath"));
+    if (location.kind === "error") throw new Error(keyFileError(location.error));
+    const raw = await subtle().exportKey("raw", this.key);
+    const content = `${formatKeyFile(raw, this.getSettings().vaultEncryption?.vaultId || "")}\n`;
+    if (location.kind === "vault") {
+      const adapter = this.app.vault.adapter;
+      const folder = location.path.slice(0, location.path.lastIndexOf("/"));
+      if (folder && !(await adapter.exists(folder))) await adapter.mkdir(folder);
+      await adapter.write(location.path, content);
+    } else {
+      const fs = require("node:fs");
+      const path = require("node:path");
+      const file = expandHome(location.path);
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await fs.promises.writeFile(file, content, { encoding: "utf8", mode: 0o600 });
+    }
+    return content.trim();
+  }
+
   // Writes a new random password to the password file. Never overwrites an existing file.
   async createKeyFile() {
     const location = this.keyFileLocation();
@@ -338,4 +438,5 @@ function expandHome(file) {
   return /^~[\\/]/.test(file) ? require("node:path").join(require("node:os").homedir(), file.slice(2)) : file;
 }
 
-module.exports = { ITERATIONS, REMEMBERED_KEY_ID, VaultEncryption, keyFileError, keyFileLocation, open, seal, vaultFields };
+module.exports = { ITERATIONS, KEY_FILE_PREFIX, REMEMBERED_KEY_ID, VaultEncryption, effectiveSalt, formatKeyFile, keyFileError,
+  keyFileLocation, open, parseKeyFile, seal, vaultFields };

@@ -127,13 +127,13 @@
     min-width: 0;
     height: auto;
     padding: 4px 8px;
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .note-dropdown-btn {
     flex: none;
     height: auto;
     padding: 4px 8px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .note-menu {
     position: absolute;
@@ -166,7 +166,7 @@
     border-radius: 5px;
     box-shadow: none;
     color: var(--text-normal);
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
     cursor: pointer;
   }
   .note-option:hover, .note-option.highlighted {

@@ -95,7 +95,7 @@
     border-radius: 0;
     box-shadow: none;
     color: var(--text-normal);
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
     cursor: pointer;
   }
   .drawer-toggle:hover {
@@ -108,7 +108,7 @@
   .chevron {
     flex: none;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .toggle-title {
     font-weight: var(--font-semibold);
@@ -157,7 +157,7 @@
   .collapse-btn {
     flex: none;
     padding: 3px 8px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .drawer-body {
     flex: 1;
@@ -179,7 +179,7 @@
     padding: 1px 6px;
     background: var(--background-secondary);
     color: var(--text-muted);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .drawer-root :global(.pill-icon) {
     display: none;

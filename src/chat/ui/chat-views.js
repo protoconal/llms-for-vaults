@@ -25,9 +25,13 @@ class PanelView extends ItemView {
     this.manager = getChatManager(plugin, models);
   }
   get session() { return this.manager.current || this.manager.getSession("default"); }
+  setTextSize(size) {
+    this.contentEl?.style?.setProperty("--llms-panel-text-scale", String((size || 100) / 100));
+  }
   prepare() {
     this.contentEl.empty();
     this.contentEl.addClass("llms-chat-root");
+    this.setTextSize(this.plugin.settings?.panelTextSize);
   }
   async onClose() {
     if (this.component) { unmount(this.component); this.component = null; }

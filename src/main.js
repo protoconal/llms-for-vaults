@@ -223,8 +223,10 @@ module.exports = class LLMPlugin extends Plugin {
   refreshCredentials() { refreshCredentials(this.settings, this.app); }
   refreshPanelTextSize() {
     for (const session of this.chatManager?.sessions.values() ?? []) session.emit();
-    for (const leaf of this.app.workspace.getLeavesOfType(JOBS_VIEW_TYPE)) {
-      if (leaf.view instanceof JobsView) leaf.view.setTextSize(this.settings.panelTextSize);
+    for (const type of [JOBS_VIEW_TYPE, CHAT_VIEW_TYPE, CHAT_SESSIONS_VIEW_TYPE, SKILLS_VIEW_TYPE]) {
+      for (const leaf of this.app.workspace.getLeavesOfType(type)) {
+        leaf.view?.setTextSize?.(this.settings.panelTextSize);
+      }
     }
   }
   // One knowledge base per effective configuration: rebuilding it for every search repeated store setup (ChromaDB's

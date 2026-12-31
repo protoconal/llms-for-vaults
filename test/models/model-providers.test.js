@@ -121,22 +121,36 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   migrateModelProviders(settings);
   let fail = false;
   const plugin = { app: {}, settings, saveSettings: async () => { if (fail) throw new Error("disk full"); } };
-  const notices = [];
-  providersTab({ createDiv: options => notices.push(options) }, plugin, () => {});
+  const tabEl = makeEl();
+  providersTab(tabEl, plugin, () => {});
+  const notices = tabEl.children.filter(child => child.cls === "llms-notice");
   // The key-storage notice lives on the Providers tab, next to where keys are entered.
   assert.equal(notices.length, 1);
   assert.equal(notices[0].cls, "llms-notice");
   assert.match(notices[0].text, /vault key.*travels with the vault.*Remote endpoints receive your prompts/);
+  const globalBox = tabEl.children.find(child => child.cls === "llms-credential-order-box");
+  assert.ok(globalBox, "global view encapsulates controls in a Credential order box");
+  const globalRow = globalBox.children.find(child => child.cls === "llms-credential-sources");
+  assert.ok(globalRow, "global view renders the draggable 3-column priority row");
+  assert.deepEqual(globalRow.children.map(col => col.attr["data-source"]), ["vault", "obsidian", "environment"]);
+  assert.deepEqual(globalRow.children.map(col => col.attr["data-priority"]), ["1", "2", "3"]);
+  const globalNote = globalBox.children.find(child => child.cls === "llms-credential-priority-note");
+  assert.ok(globalNote, "global view renders the priority note");
+  assert.match(globalNote.text, /green.*yellow.*red/i);
   Setting.instances.find(s => s.name === "Add provider").controls[0].click();
   const field = name => Setting.instances.findLast(s => s.name === name).controls[0];
   field("Name").change("Remote");
   field("Base URL").change("https://example.com/v1");
   assert.equal(Setting.instances.some(s => s.name === "Obsidian secret"), false, "no Keychain without secret storage");
   const providerModal = Modal.current;
-  const row = providerModal.contentEl.children.find(child => child.cls === "llms-credential-sources");
+  const providerBox = providerModal.contentEl.children.find(child => child.cls === "llms-credential-order-box");
+  assert.ok(providerBox, "provider modal encapsulates controls in a Credential order box");
+  const row = providerBox.children.find(child => child.cls === "llms-credential-sources");
   assert.ok(row, "credential sources render in a single row");
   assert.deepEqual(row.children.map(col => col.attr["data-source"]), ["vault", "obsidian", "environment"]);
   assert.deepEqual(row.children.map(col => col.attr["data-priority"]), ["1", "2", "3"]);
+  assert.ok(providerBox.children.find(child => child.cls === "llms-credential-priority-note"),
+    "provider modal renders the priority note");
   const vaultCol = row.children.find(col => col.attr["data-source"] === "vault");
   const vaultButton = vaultCol.children.find(child => child.tag === "button");
   vaultButton.listeners.click[0]();
@@ -169,9 +183,10 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   fail = false;
   const secrets = new Map([["example-token", "from-keychain"], ["unrelated", "x"]]);
   plugin.app = { secretStorage: { getSecret: id => secrets.get(id) ?? null, setSecret() {}, listSecrets: () => [...secrets.keys()] } };
-  providersTab({ createDiv() {} }, plugin, () => {});
+  providersTab(makeEl(), plugin, () => {});
   Setting.instances.findLast(s => s.name === "Remote").controls[1].click(); // Edit
-  const editRow = Modal.current.contentEl.children.find(child => child.cls === "llms-credential-sources");
+  const editBox = Modal.current.contentEl.children.find(child => child.cls === "llms-credential-order-box");
+  const editRow = editBox.children.find(child => child.cls === "llms-credential-sources");
   const editObsidianCol = editRow.children.find(col => col.attr["data-source"] === "obsidian");
   const editVaultCol = editRow.children.find(col => col.attr["data-source"] === "vault");
   editObsidianCol.children.find(child => child.tag === "button").listeners.click[0]();
@@ -266,7 +281,23 @@ test("provider item Add models button fetches models, opens picker modal, and ad
   let saved = 0;
   let refreshed = 0;
   const plugin = { app: {}, settings, saveSettings: async () => { saved++; } };
-  providersTab({ createDiv() {} }, plugin, () => { refreshed++; });
+  const makeEl = (tag = "div", options = {}) => {
+    const el = {
+      tag, cls: options.cls || "", attr: options.attr || {}, text: options.text || "", className: "", children: [], listeners: {},
+      classList: {
+        active: new Set(),
+        toggle(name, force) { if (force ?? !this.active.has(name)) this.active.add(name); else this.active.delete(name); },
+        contains(name) { return this.active.has(name); }
+      },
+      setText(text) { this.text = text; }, empty() { this.children = []; },
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      createDiv(opts = {}) { const child = makeEl("div", opts); this.children.push(child); return child; },
+      createSpan(opts = {}) { const child = makeEl("span", opts); this.children.push(child); return child; },
+      createEl(childTag, opts = {}) { const child = makeEl(childTag, opts); this.children.push(child); return child; }
+    };
+    return el;
+  };
+  providersTab(makeEl(), plugin, () => { refreshed++; });
 
   const providerRow = Setting.instances.find(s => s.name === "Current chat");
   const addModelsBtn = providerRow.controls.find(c => c.text === "Add models");

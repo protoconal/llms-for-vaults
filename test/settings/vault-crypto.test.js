@@ -200,3 +200,55 @@ test("the plugin starts locked, unlocks from the password file and saves only ci
   assert.equal(JSON.stringify(saved).includes("sk-one"), false);
   assert.equal(saved.modelProviders[0].vaultKeySealed, data.modelProviders[0].vaultKeySealed);
 });
+
+test("vaultId salts key derivation and binds exported key files to their vault", async () => {
+  const { KEY_FILE_PREFIX, effectiveSalt } = requireWithMocks("src/settings/vault-crypto", mocks);
+  const app = vaultApp();
+  const settingsA = { ...freshSettings(), vaultKeyFile: ".obsidian/llms.key" };
+  const encA = new VaultEncryption(app, () => settingsA, { iterations: ITERATIONS });
+  await encA.enable("shared-password");
+  const vaultIdA = settingsA.vaultEncryption.vaultId;
+  assert.ok(vaultIdA, "enabling encryption assigns a unique vaultId");
+
+  // Same password and identical random salt with a different vaultId derive a different salt/key.
+  const settingsB = { ...freshSettings(), vaultKeyFile: ".obsidian/llms.key" };
+  const encB = new VaultEncryption(app, () => settingsB, { iterations: ITERATIONS });
+  await encB.enable("shared-password");
+  const vaultIdB = settingsB.vaultEncryption.vaultId;
+  assert.notEqual(vaultIdB, vaultIdA);
+  const saltBytes = new Uint8Array(16).fill(7);
+  assert.notDeepEqual(await effectiveSalt(saltBytes, vaultIdA), await effectiveSalt(saltBytes, vaultIdB));
+  settingsB.vaultEncryption.salt = settingsA.vaultEncryption.salt;
+  settingsB.vaultEncryption.check = settingsA.vaultEncryption.check;
+  await assert.rejects(encB.unlockWithPassword("shared-password"), /Wrong password/);
+
+  // Exported key file unlocks vault A via autoUnlock and verifies cleanly.
+  const written = await encA.writeKeyFile();
+  assert.ok(written.startsWith(`${KEY_FILE_PREFIX}${vaultIdA}:`));
+  assert.deepEqual(await encA.verifyKeyFile(), { ok: true, kind: "key" });
+  const dataA = await save(encA);
+  const reloadedA = load(app, dataA);
+  assert.equal(await reloadedA.encryption.autoUnlock(), true);
+  assert.equal(reloadedA.encryption.unlockedBy, "file");
+  await reloadedA.encryption.changePassword("new-password");
+  assert.equal(reloadedA.settings.vaultEncryption.vaultId, vaultIdA, "changing password preserves vaultId");
+  assert.deepEqual(await reloadedA.encryption.verifyKeyFile(), { ok: false, reason: "mismatch" });
+
+  // A key file from vault A is rejected for vault C; autoUnlock falls back so the password can unlock.
+  const settingsC = { ...freshSettings(), vaultKeyFile: ".obsidian/llms.key" };
+  const encC = new VaultEncryption(app, () => settingsC, { iterations: ITERATIONS });
+  await encC.enable("vault-c-pass");
+  const reloadedC = load(app, await save(encC));
+  assert.deepEqual(await reloadedC.encryption.verifyKeyFile(), { ok: false, reason: "wrongVault" });
+  assert.equal(await reloadedC.encryption.autoUnlock(), false);
+  await assert.rejects(reloadedC.encryption.unlockWithKeyFile(written), /different vault/);
+  await reloadedC.encryption.unlockWithPassword("vault-c-pass");
+  assert.equal(reloadedC.encryption.status, "unlocked");
+
+  // Legacy configs without vaultId still unlock using raw salt.
+  const legacySettings = { ...freshSettings() };
+  const legacy = new VaultEncryption(vaultApp(), () => legacySettings, { iterations: ITERATIONS });
+  await legacy.enable("legacy-pass");
+  delete legacySettings.vaultEncryption.vaultId;
+  assert.deepEqual(await effectiveSalt(saltBytes, ""), saltBytes);
+});

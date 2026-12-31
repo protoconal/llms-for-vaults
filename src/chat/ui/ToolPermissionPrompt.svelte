@@ -54,7 +54,7 @@
      in the DOM (visually hidden) so arrow keys and assistive technology behave as for any radio group. */
   .scope-segment {
     position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; grid-auto-flow: column; align-items: stretch;
-    padding: 3px; border-radius: 999px; font-size: var(--font-ui-smaller); user-select: none;
+    padding: 3px; border-radius: 999px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); user-select: none;
     background: color-mix(in srgb, var(--text-normal) 8%, transparent);
   }
   .scope-segment label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 4px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; color: var(--text-muted); transition: color 0.2s ease; }

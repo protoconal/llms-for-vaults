@@ -75,6 +75,11 @@ The interface follows Obsidian's language (Settings → General → Language). `
 
 Pull requests opened by the workflow's `GITHUB_TOKEN` do not start the `test` workflow, which is why the `crowdin` workflow runs the same checks itself. If branch protection requires the `test` workflow's checks, close and reopen the pull request.
 
+## UI and UX conventions
+
+- **Textarea settings stack vertically:** Obsidian's `.setting-item` places labels and controls side by side in a flex row, which causes wide or resized `<textarea>` controls to crush their labels. Add the `llms-textarea-setting` class on the `Setting`'s `settingEl` (avoiding `:has()`, which Obsidian's community review forbids) so the setting stacks vertically (`flex-direction: column`) and the textarea takes `width: 100%; max-height: 80vh; resize: vertical;` (see `styles.css`).
+- **Panel text scaling:** Side panels (`ChatView`, `ChatSessionsView`, `SkillsView`, `JobsView`) set `--llms-panel-text-scale` from `settings.panelTextSize` and share the `--llms-font-smaller`, `--llms-font-small`, `--llms-font-medium`, and `--llms-font-large` CSS tokens defined in `styles.css`. Use those tokens (not raw `px` values or unscaled `--font-ui-*` variables) in panel components so every element scales consistently with the user's panel text size.
+
 ## Trusted Obsidian subplugin tools
 
 The host plugin instance exposes a versioned in-process API named

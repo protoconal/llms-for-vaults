@@ -249,7 +249,7 @@
   .chevron {
     flex: none;
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
 
   .overview-card {
@@ -272,7 +272,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .overview-label {
     color: var(--text-muted);
@@ -305,7 +305,7 @@
     flex-wrap: wrap;
     gap: 8px;
     padding-top: 2px;
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .section-heading-controls {
     display: flex;
@@ -334,7 +334,7 @@
     border-radius: 0;
     box-shadow: none;
     color: var(--text-normal);
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
     cursor: pointer;
   }
   .configure-toggle:hover {
@@ -393,7 +393,7 @@
     cursor: pointer;
   }
   .note-path {
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
     font-weight: var(--font-semibold);
     overflow-wrap: anywhere;
   }
@@ -404,7 +404,7 @@
   }
   .disclosure-warning {
     color: var(--llms-text-warning);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .rule-list {
     display: flex;
@@ -436,14 +436,14 @@
     gap: 4px;
   }
   .rule-name {
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .rule-sep {
     opacity: 0.7;
   }
   .rule-id {
     font-style: italic;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     overflow-wrap: anywhere;
   }
   .rule-controls {
@@ -455,7 +455,7 @@
   .rule-controls select {
     height: auto;
     padding: 2px 22px 2px 6px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .action-select.allow {
     color: var(--llms-text-success);
@@ -472,7 +472,7 @@
   .reset-all-btn, .reset-btn {
     height: auto;
     padding: 3px 8px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .empty-state {
     padding: 12px 10px;
@@ -482,7 +482,7 @@
   }
   .muted, .configure-card :global(.muted) {
     color: var(--text-muted);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
 
   .pill, .configure-card :global(.pill) {
@@ -490,7 +490,7 @@
     align-items: center;
     padding: 1px 6px;
     border-radius: 999px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     line-height: 1.3;
     border: 1px solid var(--background-modifier-border);
     color: var(--text-muted);

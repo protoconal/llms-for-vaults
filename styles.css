@@ -13,33 +13,93 @@ body {
   --llms-error-fill: color-mix(in srgb, var(--background-modifier-error) 75%, var(--text-on-accent-inverted, black));
   --llms-success-fill: color-mix(in srgb, var(--color-green) 60%, var(--text-on-accent-inverted, black));
   --llms-surface-sunken: color-mix(in srgb, var(--background-secondary) 55%, black);
+  --llms-radius-sm: 4px;
+  --llms-radius-md: 8px;
+  --llms-space-sm: 8px;
+  --llms-space-md: 12px;
 }
 .theme-light {
   --llms-tone-strength: 45%;
   --llms-surface-sunken: color-mix(in srgb, var(--background-secondary) 94%, black);
 }
+/* Shared panel font scale tokens: every side panel (Chat, Sessions, Skills, Jobs) scales from the same ladder. */
+.llms-chat-root,
+.llms-chat-root .chat,
+.llms-jobs {
+  --llms-font-smaller: calc(var(--font-ui-smaller) * var(--llms-panel-text-scale, 1));
+  --llms-font-small: calc(var(--font-ui-small) * var(--llms-panel-text-scale, 1));
+  --llms-font-medium: calc(var(--font-ui-medium) * var(--llms-panel-text-scale, 1));
+  --llms-font-large: calc(var(--font-ui-large) * var(--llms-panel-text-scale, 1));
+}
 /* Obsidian draws placeholders in --text-faint (about 2.3:1 in the default themes); placeholders here carry hints. */
 .llms-settings ::placeholder,
 .llms-chat-root ::placeholder,
-.llms-mcp-modal ::placeholder {
+.llms-mcp-modal ::placeholder,
+.llms-provider-modal ::placeholder {
   color: var(--text-muted);
 }
-
-/* Settings */
-.llms-settings .llms-notice {
-  padding: 8px 12px;
-  margin-bottom: 12px;
+/* Shared primitives (scope-independent so settings tabs, modals, and panels render identically). */
+.llms-notice {
+  padding: var(--llms-space-sm) var(--llms-space-md);
+  margin: var(--llms-space-sm) 0 var(--llms-space-md);
   border-left: 3px solid var(--interactive-accent);
   background: var(--background-secondary);
-  border-radius: 4px;
+  border-radius: var(--llms-radius-sm);
   color: var(--text-muted);
   font-size: var(--font-ui-small);
 }
-.llms-privacy-card {
-  margin: 12px 0;
+.llms-notice.is-warning {
+  border-left-color: var(--llms-text-warning);
+  color: var(--llms-text-warning);
+}
+.llms-error { color: var(--llms-text-error); font-size: var(--font-ui-small); }
+.llms-card,
+.llms-privacy-card,
+.llms-credential-order-box,
+.llms-mcp-server {
+  margin: var(--llms-space-md) 0;
   border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
+  border-radius: var(--llms-radius-md);
   background: var(--background-primary);
+}
+/* Stack tall/wide setting fields vertically (via an explicit class) so controls never crush their label/description. */
+.setting-item.llms-field-stack,
+.setting-item.llms-textarea-setting,
+.llms-mcp-modal .llms-mcp-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--llms-space-sm);
+}
+.setting-item.llms-field-stack .setting-item-info,
+.setting-item.llms-textarea-setting .setting-item-info,
+.llms-mcp-modal .llms-mcp-field .setting-item-info {
+  margin-inline-end: 0;
+}
+.setting-item.llms-field-stack .setting-item-control,
+.setting-item.llms-textarea-setting .setting-item-control,
+.llms-mcp-modal .llms-mcp-field .setting-item-control {
+  width: 100%;
+  margin: 0;
+  justify-content: flex-start;
+}
+.llms-settings textarea,
+.llms-provider-modal textarea {
+  width: 100%;
+  max-width: 100%;
+  max-height: 80vh;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+/* Settings */
+.llms-settings > h2 {
+  font-size: var(--font-ui-large);
+}
+.llms-encryption-modal p {
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+.llms-privacy-card {
   overflow: hidden;
 }
 .llms-privacy-card-summary {
@@ -67,11 +127,36 @@ body {
   padding-left: 12px;
   margin-bottom: 12px;
 }
+.llms-credential-order-box {
+  padding: 12px 14px 6px;
+}
+.llms-credential-order-box > .setting-item {
+  padding-inline: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.llms-credential-order-box > .setting-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.llms-credential-order-box > .setting-item:last-child {
+  align-items: center;
+  padding-bottom: 6px;
+}
+.llms-credential-order-box > .setting-item:last-child .setting-item-description:empty {
+  display: none;
+}
 .llms-credential-sources {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
-  margin: 8px 0 12px;
+  margin: 8px 0 4px;
+}
+.llms-credential-priority-note {
+  margin: 0 0 12px;
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
 }
 .llms-credential-source {
   display: flex;
@@ -110,23 +195,27 @@ body {
 }
 .llms-credential-source-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
 }
 .llms-credential-source-title {
-  font-size: var(--font-ui-small);
+  font-size: var(--font-ui-medium);
   font-weight: var(--font-semibold);
   color: var(--text-normal);
+  min-width: 0;
 }
 .llms-credential-source-grip {
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);
   user-select: none;
-  line-height: 1;
+  line-height: 1.2;
+  letter-spacing: -0.25em;
+  padding-inline-end: 0.25em;
+  flex: 0 0 auto;
 }
 .llms-credential-source-status {
-  font-size: var(--font-ui-smaller);
+  font-size: var(--font-ui-small);
   color: var(--text-muted);
   overflow-wrap: anywhere;
   flex: 1 1 auto;
@@ -141,6 +230,7 @@ body {
 .llms-credential-source-button {
   align-self: flex-start;
   margin-top: 2px;
+  font-size: var(--font-ui-small);
 }
 @media (max-width: 560px) {
   .llms-credential-sources {
@@ -162,6 +252,7 @@ body {
   border-radius: 0;
   padding: 6px 14px;
   color: var(--text-muted);
+  font-size: var(--font-ui-small);
   cursor: pointer;
 }
 .llms-tab:hover { color: var(--text-normal); }
@@ -172,21 +263,19 @@ body {
 }
 .llms-storage {
   margin-top: 16px;
-  padding: 12px 16px;
+  padding: var(--llms-space-md) 16px;
   background: var(--background-secondary);
-  border-radius: 8px;
+  border-radius: var(--llms-radius-md);
+  font-size: var(--font-ui-small);
 }
-.llms-storage h3 { margin-top: 0; }
+.llms-storage h3 { margin-top: 0; font-size: var(--font-ui-medium); font-weight: var(--font-semibold); }
+.llms-storage button { font-size: var(--font-ui-small); }
 .llms-storage table { width: 100%; margin: 8px 0; border-collapse: collapse; }
 .llms-storage th { text-align: left; color: var(--text-muted); font-weight: normal; padding: 4px 0; }
 .llms-storage td { text-align: right; padding: 4px 0; }
 .llms-storage tr + tr { border-top: 1px solid var(--background-modifier-border); }
-.llms-error { color: var(--llms-text-error); }
 .llms-mcp-server {
-  margin: 12px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
+  padding: var(--llms-space-sm) var(--llms-space-md);
 }
 .llms-mcp-heading.setting-item { flex-wrap: wrap; gap: 8px; }
 .llms-mcp-heading .setting-item-info { flex: 1 1 100%; min-width: 0; margin-inline-end: 0; }
@@ -206,12 +295,11 @@ body {
   overflow-wrap: anywhere;
 }
 .llms-mcp-tools { max-height: 240px; overflow-y: auto; }
+.llms-mcp-tools p { color: var(--text-muted); font-size: var(--font-ui-small); }
 .llms-mcp-tool { padding: 6px 0; overflow-wrap: anywhere; }
 .llms-mcp-tool + .llms-mcp-tool { border-top: 1px solid var(--background-modifier-border); }
 .llms-mcp-tool .setting-item-control { flex-wrap: wrap; gap: 8px; }
 .llms-mcp-control-label { color: var(--text-muted); font-size: var(--font-ui-small); }
-.llms-mcp-modal .llms-mcp-field { flex-direction: column; align-items: stretch; gap: 8px; }
-.llms-mcp-modal .llms-mcp-field .setting-item-control { width: 100%; margin: 0; }
 .llms-mcp-modal .llms-mcp-field input { width: 100%; }
 .llms-mcp-approval-args { max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -221,12 +309,12 @@ body {
 .workspace-tabs.llms-chat-tabs {
   min-width: 300px;
 }
-.llms-rules-table { width: 100%; margin: 8px 0 16px; border-collapse: collapse; table-layout: fixed; }
+.llms-rules-table { width: 100%; margin: 8px 0 16px; border-collapse: collapse; table-layout: fixed; font-size: var(--font-ui-small); }
 .llms-rules-table th {
   text-align: left;
   padding: 6px 8px;
   color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
+  font-size: var(--font-ui-small);
   font-weight: var(--font-semibold);
   border-bottom: 1px solid var(--background-modifier-border);
 }
@@ -238,7 +326,9 @@ body {
   vertical-align: top;
   border-bottom: 1px solid var(--background-modifier-border);
 }
-.llms-rules-table input[type="text"], .llms-rules-table select { width: 100%; }
+.llms-rules-table input[type="text"], .llms-rules-table select { width: 100%; font-size: var(--font-ui-small); }
+.llms-rules-table button { font-size: var(--font-ui-small); }
+.llms-rules-empty { color: var(--text-muted); font-size: var(--font-ui-small); }
 .llms-rules-table .llms-rule-name-line { display: flex; align-items: center; gap: 8px; }
 .llms-rules-table .llms-rule-name-line input[type="text"] { flex: 1; min-width: 0; }
 /* A round colour swatch: the native colour input, drawn as a circle. */
@@ -264,23 +354,21 @@ body {
 
 /* Embedding jobs panel */
 .llms-jobs { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px 12px;
-  --llms-job-small: calc(var(--font-ui-small) * var(--llms-panel-text-scale, 1));
-  --llms-job-smaller: calc(var(--font-ui-smaller) * var(--llms-panel-text-scale, 1));
-  font-size: calc(var(--font-ui-medium) * var(--llms-panel-text-scale, 1)); }
+  font-size: var(--llms-font-medium); }
 .llms-jobs-head { padding: 12px 14px; border-radius: 12px; background: var(--llms-surface-sunken); }
-.llms-jobs-destination { display: inline-block; max-width: 100%; padding: 1px 10px; border-radius: 999px; background: var(--background-secondary); color: var(--text-muted); font-size: var(--llms-job-smaller); overflow-wrap: anywhere; }
-.llms-jobs-progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--text-muted); font-size: var(--llms-job-smaller); }
+.llms-jobs-destination { display: inline-block; max-width: 100%; padding: 1px 10px; border-radius: 999px; background: var(--background-secondary); color: var(--text-muted); font-size: var(--llms-font-smaller); overflow-wrap: anywhere; }
+.llms-jobs-progress-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 12px; color: var(--text-muted); font-size: var(--llms-font-smaller); }
 .llms-jobs-percent { color: var(--text-normal); font-weight: var(--font-semibold); font-variant-numeric: tabular-nums; }
 .llms-jobs-track { height: 8px; margin: 6px 0 10px; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--background-modifier-border) 80%, black); }
 .llms-jobs-bar { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--interactive-accent), color-mix(in srgb, var(--interactive-accent) 60%, white)); transition: width 0.25s ease; }
 .llms-jobs-track[data-state="complete"] .llms-jobs-bar { background: var(--color-green); }
 .llms-jobs-track[data-state="failed"] .llms-jobs-bar { background: linear-gradient(90deg, var(--color-green), var(--color-orange)); }
 .llms-jobs-summary { display: flex; flex-wrap: wrap; gap: 6px; }
-.llms-jobs-help, .llms-jobs-empty { margin: 0; color: var(--text-muted); font-size: var(--llms-job-smaller); }
+.llms-jobs-help, .llms-jobs-empty { margin: 0; color: var(--text-muted); font-size: var(--llms-font-smaller); }
 .llms-jobs-empty { padding: 24px 12px; text-align: center; border-radius: 12px; background: var(--llms-surface-sunken); color: var(--text-muted); }
 
 /* --tone comes from the row or chip status class (.is-*); it is deliberately not declared here so the row value is inherited. */
-.llms-jobs-chip, .llms-job-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: var(--llms-job-smaller); font-weight: var(--font-semibold); line-height: 1.4; color: color-mix(in srgb, var(--tone, var(--text-muted)) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone, var(--text-muted)) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--text-muted)) 40%, transparent); white-space: nowrap; }
+.llms-jobs-chip, .llms-job-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; font-size: var(--llms-font-smaller); font-weight: var(--font-semibold); line-height: 1.4; color: color-mix(in srgb, var(--tone, var(--text-muted)) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone, var(--text-muted)) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone, var(--text-muted)) 40%, transparent); white-space: nowrap; }
 .llms-jobs-chip::before, .llms-job-badge::before { content: "○"; font-size: 0.9em; }
 .llms-jobs .is-running { --tone: var(--text-accent); }
 .llms-jobs .is-saving { --tone: var(--color-cyan, var(--interactive-accent)); }
@@ -308,17 +396,17 @@ body {
 .llms-job-path { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; }
 .llms-job-folder { color: var(--text-muted); }
 .llms-job-name { font-weight: var(--font-medium); }
-.llms-job-priority { flex: none; font-size: var(--llms-job-small); }
+.llms-job-priority { flex: none; font-size: var(--llms-font-small); }
 .llms-job-priority[hidden] { display: none; }
-.llms-job-error { margin: 6px 0 0; color: var(--llms-text-error); font-size: var(--llms-job-smaller); overflow-wrap: anywhere; }
+.llms-job-error { margin: 6px 0 0; color: var(--llms-text-error); font-size: var(--llms-font-smaller); overflow-wrap: anywhere; }
 .llms-job-error:empty { display: none; }
 
 .llms-jobs-approval { padding: 12px 14px; border-radius: 12px; background: var(--llms-surface-sunken); box-shadow: inset 3px 0 0 var(--color-orange); }
-.llms-jobs-approval p { margin: 4px 0; color: var(--text-muted); font-size: var(--llms-job-small); overflow-wrap: anywhere; }
+.llms-jobs-approval p { margin: 4px 0; color: var(--text-muted); font-size: var(--llms-font-small); overflow-wrap: anywhere; }
 .llms-jobs-approval ul { padding-left: 18px; }
 .llms-jobs-approval code { font-size: 0.9em; overflow-wrap: anywhere; }
 .llms-jobs-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px; }
-.llms-jobs-actions button { min-height: var(--input-height); height: auto; font-size: var(--llms-job-small); }
+.llms-jobs-actions button { min-height: var(--input-height); height: auto; font-size: var(--llms-font-small); }
 .llms-jobs-warn, .llms-jobs-deny { --tone: var(--color-orange); color: color-mix(in srgb, var(--tone) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
 .llms-jobs-deny { --tone: var(--color-red); }
 .llms-jobs-warn:hover, .llms-jobs-deny:hover { background: color-mix(in srgb, var(--tone) 24%, transparent); }
@@ -356,6 +444,6 @@ body {
 
 /* Embedding jobs page header, matching the Chat sessions view's "Your workspace" header. */
 .llms-jobs-page-head { padding: 4px 2px 8px; }
-.llms-jobs-eyebrow { color: var(--text-muted); font-size: var(--llms-job-smaller); font-weight: var(--font-semibold); letter-spacing: .08em; }
-.llms-jobs-page-head h2 { margin: 4px 0; font-size: calc(var(--font-ui-large) * var(--llms-panel-text-scale, 1)); }
-.llms-jobs-page-head p { margin: 0; color: var(--text-muted); font-size: var(--llms-job-small); }
+.llms-jobs-eyebrow { color: var(--text-muted); font-size: var(--llms-font-smaller); font-weight: var(--font-semibold); letter-spacing: .08em; }
+.llms-jobs-page-head h2 { margin: 4px 0; font-size: var(--llms-font-large); }
+.llms-jobs-page-head p { margin: 0; color: var(--text-muted); font-size: var(--llms-font-small); }

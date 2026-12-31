@@ -73,6 +73,21 @@ test("styles avoid :has() and the ESLint config uses ESM imports, as the directo
   assert.match(fs.readFileSync(path.join(root, "eslint.config.mjs"), "utf8"), /^import /m);
 });
 
+test("side-panel Svelte components use the scaled --llms-font-* tokens rather than raw px or unscaled --font-ui-*", () => {
+  const uiDir = path.join(root, "src", "chat", "ui");
+  const violations = [];
+  for (const name of fs.readdirSync(uiDir).filter(file => file.endsWith(".svelte")).sort()) {
+    const source = fs.readFileSync(path.join(uiDir, name), "utf8");
+    const style = source.match(/<style\b[^>]*>([\s\S]*?)<\/style>/)?.[1] || "";
+    for (const match of style.matchAll(/font-size\s*:\s*([^;}\n]+)/g)) {
+      const value = match[1].trim();
+      if (/^\d+(?:\.\d+)?px$/.test(value)) violations.push(`${name}: raw px font-size "${value}"`);
+      if (/^var\(--font-ui-/.test(value)) violations.push(`${name}: unscaled font-size "${value}"`);
+    }
+  }
+  assert.deepEqual(violations, []);
+});
+
 test("the release version check accepts the bare Community tag only with --bare", t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bare-tag-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

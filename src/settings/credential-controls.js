@@ -104,13 +104,11 @@ class VaultKeyModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
-// Controls for one credential target (a provider or ChromaDB). `target` reads and writes its fields:
-// { secretName, vaultValue, order } with setters, plus candidates() (ranked, see credentialCandidates), matches()
-// (Keychain entries suggested for it), changed() (called after every edit, e.g. to save) and vaultState() (whether
-// vault keys are encrypted: "off", "locked" or "unlocked"; see vault-crypto.js).
-function credentialControls(el, app, target) {
-  const secure = secureStorageAvailable(app);
+// Shared draggable 3-column priority row (left → right: green → yellow → red).
+function draggableOrderRow(el, { columns, getOrder, onReorder }) {
   const row = el.createDiv({ cls: "llms-credential-sources" });
+  const note = el.createDiv({ cls: "llms-credential-priority-note", text: t("settings.credentials.dragPriorityNote") });
+  let draggedSource = null;
 
   const makeColumn = (source, title, hasButton) => {
     const col = row.createDiv({ cls: "llms-credential-source", attr: { "data-source": source } });
@@ -125,35 +123,21 @@ function credentialControls(el, app, target) {
     return { col, statusEl, button };
   };
 
-  const columns = {
-    obsidian: makeColumn("obsidian", t("settings.credentials.source.obsidian"), secure),
-    vault: makeColumn("vault", t("settings.credentials.source.vault"), true),
-    environment: makeColumn("environment", t("settings.credentials.source.environment"), false)
-  };
-  const obsidianCol = columns.obsidian;
-  const vaultCol = columns.vault;
-  const envCol = columns.environment;
-
-  let status = null;
-  let orderDropdown = null;
-  let draggedSource = null;
-
-  const currentOrder = candidates => candidates.map(candidate => candidate.source);
+  const items = {};
+  for (const spec of columns) items[spec.source] = makeColumn(spec.source, spec.title, spec.hasButton);
 
   const moveSource = (source, targetSource) => {
     if (!source || !targetSource || source === targetSource) return;
-    const order = currentOrder(target.candidates());
+    const order = [...getOrder()];
     const from = order.indexOf(source);
     const to = order.indexOf(targetSource);
     if (from === -1 || to === -1) return;
     order.splice(from, 1);
     order.splice(to, 0, source);
-    target.order = order;
-    orderDropdown?.setValue(order.join(","));
-    return update();
+    return onReorder(order);
   };
 
-  for (const [source, { col }] of Object.entries(columns)) {
+  for (const [source, { col }] of Object.entries(items)) {
     col.draggable = true;
     col.addEventListener?.("dragstart", event => {
       draggedSource = source;
@@ -163,7 +147,7 @@ function credentialControls(el, app, target) {
     });
     col.addEventListener?.("dragend", () => {
       draggedSource = null;
-      for (const item of Object.values(columns)) {
+      for (const item of Object.values(items)) {
         item.col.classList?.toggle("is-dragging", false);
         item.col.classList?.toggle("is-drag-over", false);
       }
@@ -186,16 +170,9 @@ function credentialControls(el, app, target) {
     });
   }
 
-  const renderState = () => {
-    const candidates = target.candidates();
-    const used = candidates.find(candidate => candidate.value) || { source: "" };
-    const obsidianCandidate = candidates.find(candidate => candidate.source === "obsidian");
-    const envCandidate = candidates.find(candidate => candidate.source === "environment");
-    const vaultState = target.vaultState?.() || "off";
-
-    // Order the cards left-to-right by priority and colour them green → yellow → red.
-    candidates.forEach((candidate, index) => {
-      const col = columns[candidate.source]?.col;
+  const renderOrder = order => {
+    order.forEach((source, index) => {
+      const col = items[source]?.col;
       if (!col) return;
       for (let p = 1; p <= 3; p++) col.classList?.toggle(`is-priority-${p}`, p === index + 1);
       if (col.attr) col.attr["data-priority"] = String(index + 1);
@@ -204,8 +181,87 @@ function credentialControls(el, app, target) {
     });
     // Keep mock DOM children ordered in tests that lack appendChild.
     if (!row.appendChild && Array.isArray(row.children)) {
-      row.children = candidates.map(candidate => columns[candidate.source]?.col).filter(Boolean);
+      row.children = order.map(source => items[source]?.col).filter(Boolean);
     }
+  };
+
+  return { row, note, items, renderOrder };
+}
+
+// Global credential-order controls encapsulated in one "Credential order" card with the dropdown at the bottom.
+function globalCredentialOrder(el, { getOrder, onChange }) {
+  let dropdown = null;
+  const box = el.createDiv({ cls: "llms-credential-order-box" });
+  new Setting(box).setName(t("settings.credentials.globalOrderName")).setDesc(t("settings.credentials.globalOrderDesc")).setHeading();
+  const labels = {
+    obsidian: t("settings.credentials.source.obsidian"),
+    vault: t("settings.credentials.source.vault"),
+    environment: t("settings.credentials.source.environment")
+  };
+  const priorityLabels = [
+    t("settings.credentials.priorityFirst"),
+    t("settings.credentials.prioritySecond"),
+    t("settings.credentials.priorityThird")
+  ];
+  const { renderOrder, items } = draggableOrderRow(box, {
+    columns: CREDENTIAL_SOURCES.map(source => ({ source, title: labels[source], hasButton: false })),
+    getOrder,
+    onReorder: order => {
+      dropdown?.setValue(order.join(","));
+      updateOrder(order);
+      return onChange(order);
+    }
+  });
+  const updateOrder = order => {
+    renderOrder(order);
+    order.forEach((source, index) => {
+      const item = items[source];
+      if (item) item.statusEl.setText(priorityLabels[index] || "");
+    });
+  };
+  const initial = getOrder();
+  updateOrder(initial);
+  dropdown = addOrderDropdown(new Setting(box).setName(t("settings.credentials.orderSelectName")),
+    { value: initial, allowGlobal: false, onChange: order => { updateOrder(order); return onChange(order); } });
+}
+
+// Controls for one credential target (a provider or ChromaDB). `target` reads and writes its fields:
+// { secretName, vaultValue, order } with setters, plus candidates() (ranked, see credentialCandidates), matches()
+// (Keychain entries suggested for it), changed() (called after every edit, e.g. to save) and vaultState() (whether
+// vault keys are encrypted: "off", "locked" or "unlocked"; see vault-crypto.js).
+function credentialControls(el, app, target) {
+  const secure = secureStorageAvailable(app);
+  let status = null;
+  let orderDropdown = null;
+
+  const box = el.createDiv({ cls: "llms-credential-order-box" });
+  new Setting(box).setName(t("settings.credentials.orderName")).setDesc(t("settings.credentials.orderDesc")).setHeading();
+
+  const { items, renderOrder } = draggableOrderRow(box, {
+    columns: [
+      { source: "obsidian", title: t("settings.credentials.source.obsidian"), hasButton: secure },
+      { source: "vault", title: t("settings.credentials.source.vault"), hasButton: true },
+      { source: "environment", title: t("settings.credentials.source.environment"), hasButton: false }
+    ],
+    getOrder: () => target.candidates().map(candidate => candidate.source),
+    onReorder: order => {
+      target.order = order;
+      orderDropdown?.setValue(order.join(","));
+      return update();
+    }
+  });
+  const obsidianCol = items.obsidian;
+  const vaultCol = items.vault;
+  const envCol = items.environment;
+
+  const renderState = () => {
+    const candidates = target.candidates();
+    const used = candidates.find(candidate => candidate.value) || { source: "" };
+    const obsidianCandidate = candidates.find(candidate => candidate.source === "obsidian");
+    const envCandidate = candidates.find(candidate => candidate.source === "environment");
+    const vaultState = target.vaultState?.() || "off";
+
+    renderOrder(candidates.map(candidate => candidate.source));
 
     // Obsidian Keychain column
     obsidianCol.col.classList.toggle("is-active", used.source === "obsidian");
@@ -273,11 +329,11 @@ function credentialControls(el, app, target) {
   }
   vaultCol.button.addEventListener("click", () => new VaultKeyModal(app, target, target.vaultState?.() || "off", update).open());
 
-  orderDropdown = addOrderDropdown(new Setting(el).setName(t("settings.credentials.orderName")).setDesc(t("settings.credentials.orderDesc")),
+  status = new Setting(box).setName(t("settings.credentials.statusName"));
+  orderDropdown = addOrderDropdown(new Setting(box).setName(t("settings.credentials.orderSelectName")),
     { value: target.order, allowGlobal: true, onChange: order => { target.order = order; return update(); } });
 
-  status = new Setting(el).setName(t("settings.credentials.statusName"));
   renderState();
 }
 
-module.exports = { addOrderDropdown, credentialControls };
+module.exports = { addOrderDropdown, credentialControls, globalCredentialOrder };

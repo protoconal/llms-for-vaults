@@ -327,17 +327,17 @@ Write your reusable instructions here.</pre>
   }
   .eyebrow {
     color: var(--text-muted);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     letter-spacing: 0.06em;
   }
   h2 {
     margin: 2px 0;
-    font-size: var(--font-ui-large);
+    font-size: var(--llms-font-large, var(--font-ui-large));
   }
   .pane-header p {
     margin: 0;
     color: var(--text-muted);
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .header-actions {
     display: flex;
@@ -361,7 +361,7 @@ Write your reusable instructions here.</pre>
     border-radius: 8px;
     border: 1px solid var(--text-error);
     color: var(--llms-text-error);
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
 
   .guide-card {
@@ -370,7 +370,7 @@ Write your reusable instructions here.</pre>
     border-left: 3px solid var(--interactive-accent);
     border-radius: 8px;
     background: var(--background-secondary);
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
   }
   .guide-card > summary {
     cursor: pointer;
@@ -395,7 +395,7 @@ Write your reusable instructions here.</pre>
     border-radius: 6px;
     background: var(--background-primary);
     border: 1px solid var(--background-modifier-border);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     overflow-x: auto;
   }
 
@@ -427,7 +427,7 @@ Write your reusable instructions here.</pre>
     gap: 4px;
   }
   .field label {
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     color: var(--text-muted);
   }
   .field input, .field select, .field textarea {
@@ -451,7 +451,7 @@ Write your reusable instructions here.</pre>
     height: auto;
     padding: 4px 9px;
     border-radius: 999px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     background: var(--background-secondary);
     color: var(--text-muted);
     border: 1px solid var(--background-modifier-border);
@@ -494,11 +494,11 @@ Write your reusable instructions here.</pre>
   .use-btn {
     height: auto;
     padding: 3px 9px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .skill-desc {
     margin: 0;
-    font-size: var(--font-ui-small);
+    font-size: var(--llms-font-small, var(--font-ui-small));
     line-height: 1.4;
   }
   .skill-path {
@@ -509,7 +509,7 @@ Write your reusable instructions here.</pre>
     border: 1px solid var(--background-modifier-border);
     border-radius: 6px;
     background: var(--background-primary);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .instructions-preview > summary {
     cursor: pointer;
@@ -520,7 +520,7 @@ Write your reusable instructions here.</pre>
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     user-select: text;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .card-actions {
     display: flex;
@@ -530,7 +530,7 @@ Write your reusable instructions here.</pre>
   .card-actions button {
     height: auto;
     padding: 3px 8px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
   .empty {
     padding: 14px 10px;
@@ -540,7 +540,7 @@ Write your reusable instructions here.</pre>
   }
   .muted {
     color: var(--text-muted);
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
   }
 
   .pill {
@@ -548,7 +548,7 @@ Write your reusable instructions here.</pre>
     align-items: center;
     padding: 1px 6px;
     border-radius: 999px;
-    font-size: var(--font-ui-smaller);
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
     border: 1px solid var(--background-modifier-border);
     color: var(--text-muted);
     background: var(--background-primary);

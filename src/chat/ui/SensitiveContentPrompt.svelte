@@ -62,8 +62,8 @@
   .rule-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--rule-color); box-shadow: 0 0 0 2px color-mix(in srgb, var(--rule-color) 30%, transparent); }
   .rule-match { margin-top: 4px; }
   .sensitive-rules code { background: var(--background-modifier-hover); padding: 1px 6px; border-radius: 4px; word-break: break-all; }
-  .default-check { display: flex; align-items: flex-start; gap: 5px; margin: 6px 0; cursor: pointer; font-size: var(--font-ui-smaller); }
+  .default-check { display: flex; align-items: flex-start; gap: 5px; margin: 6px 0; cursor: pointer; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
   .default-check input { margin-top: 2px; }
   .default-file { display: block; font-family: var(--font-monospace); overflow-wrap: anywhere; }
-  .disclosure-warning { margin: 4px 0; color: var(--llms-text-warning); font-size: var(--font-ui-smaller); }
+  .disclosure-warning { margin: 4px 0; color: var(--llms-text-warning); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
 </style>

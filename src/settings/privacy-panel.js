@@ -236,7 +236,7 @@ function privacyPanel(el, plugin, { app, redraw }) {
       }));
 
     const remoteMediaCard = privacyCard(t("settings.privacy.remoteMediaCardTitle"));
-    new Setting(remoteMediaCard).setName(t("settings.privacy.remoteMediaHostsName"))
+    const remoteMediaSetting = new Setting(remoteMediaCard).setName(t("settings.privacy.remoteMediaHostsName"))
       .setDesc(t("settings.privacy.remoteMediaHostsDesc", { example: EXAMPLE_MEDIA_HOST }))
       .addTextArea(text => {
         text.setPlaceholder(EXAMPLE_MEDIA_HOST).setValue((plugin.settings.remoteMediaAllowedHosts || []).join("\n"));
@@ -248,6 +248,7 @@ function privacyPanel(el, plugin, { app, redraw }) {
           await plugin.saveSettings();
         });
       });
+    remoteMediaSetting.settingEl?.addClass?.("llms-textarea-setting");
 }
 
 module.exports = { privacyPanel };
