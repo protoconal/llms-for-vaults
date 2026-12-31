@@ -38,6 +38,7 @@
   let priorityDraftMode = $state("high");
   let priorityDraftScope = $state("message");
   let messagePriorities = $state([]);
+  let indexedFiles = $state(null);
   let slashIndex = $state(0);
   let slashDismissed = $state(false);
   let scroller;
@@ -49,7 +50,7 @@
   let archiveWorking = $state(false);
   let archiveError = $state("");
   let toolActivityMode = $state("collapsed");
-  let privacyNoticesHidden = $state(false);
+  let privacyNoticeMode = $state("visible");
   function utf8Bytes(text) {
     return encoder.encode(text).length;
   }
@@ -70,7 +71,8 @@
       transcript: session.transcript.map(message => ({
         ...message,
         sentRequests: session.requestTraces?.get(message) || null,
-        reasoning: session.reasoningTraces?.get(message) || ""
+        reasoning: session.reasoningTraces?.get(message) || "",
+        priorityTrace: session.priorityTraces?.get(message) || null
       })),
       busy: session.busy, dirty: session.dirty, contextMode: session.contextMode,
       skillId: session.skillId, skills: session.skills, hasMessages: session.messages.length > 0,
@@ -94,18 +96,24 @@
         (total, message) => total + utf8Bytes(typeof message.content === "string" ? message.content : ""), 0)
     };
   }
+  function scrollToBottom(behavior = "auto") {
+    if (!scroller) return;
+    if (behavior === "auto") scroller.scrollTop = scroller.scrollHeight;
+    else scroller.scrollTo({ top: scroller.scrollHeight, behavior });
+  }
   // Streaming emits once per chunk; rebuild the snapshot at most once per interval.
   async function refresh() {
     state = snapshot();
     await tick();
-    if (scroller) scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    scrollToBottom("smooth");
   }
   $effect(() => {
     let timer = null;
+    const frame = requestAnimationFrame(() => scrollToBottom());
     const unsubscribe = session.subscribe(() => {
       if (timer === null) timer = setTimeout(() => { timer = null; refresh(); }, 50);
     });
-    return () => { unsubscribe(); clearTimeout(timer); };
+    return () => { unsubscribe(); clearTimeout(timer); cancelAnimationFrame(frame); };
   });
 
   const panelTextSize = $derived(state.panelTextSize);
@@ -170,10 +178,34 @@
     const files = app?.vault?.getMarkdownFiles?.() || [];
     return files.map(file => file.path).filter(path => path && !isArchivePath(path)).sort((a, b) => a.localeCompare(b));
   });
-  let priorityEditingFrom = $state(null);
   let queueCollapsed = $state(false);
   const queueFailedCount = $derived(state.queue.filter(job => job.status === "failed").length);
   const totalPriorityCount = $derived(state.notePriorities.length + messagePriorities.length);
+  const vaultEmbeddingsDisabled = $derived(!usesVault(state.contextMode));
+  const unindexedPriorityPaths = $derived.by(() => {
+    if (!indexedFiles) return [];
+    const paths = new Set([
+      ...state.notePriorities.map(item => item.path),
+      ...messagePriorities.map(item => item.path)
+    ]);
+    return [...paths].filter(path => !indexedFiles.has(path));
+  });
+  const unindexedDraft = $derived(Boolean(priorityDraftNote && indexedFiles && !indexedFiles.has(priorityDraftNote)));
+  const unindexedSet = $derived(new Set(unindexedPriorityPaths));
+  $effect(() => {
+    if (!priorityPickerOpen && !totalPriorityCount) return;
+    let active = true;
+    const loader = session.plugin?.loadIndexState?.();
+    if (loader && typeof loader.then === "function") {
+      loader.then(indexState => {
+        if (!active) return;
+        indexedFiles = indexState?.files ? new Set(Object.keys(indexState.files)) : new Set();
+      }).catch(() => { /* ignore index state read errors */ });
+    } else if (session.plugin?.indexState?.files) {
+      indexedFiles = new Set(Object.keys(session.plugin.indexState.files));
+    }
+    return () => { active = false; };
+  });
   const editingExistingPriority = $derived(
     Boolean(priorityDraftNote) && (
       state.notePriorities.some(item => item.path === priorityDraftNote) ||
@@ -184,22 +216,18 @@
     priorityDraftNote = item.path;
     priorityDraftMode = item.mode;
     priorityDraftScope = scope;
-    priorityEditingFrom = { path: item.path, scope };
     priorityPickerOpen = true;
   }
   function addPrioritySelection(path = priorityDraftNote) {
     if (!path) return;
-    if (priorityEditingFrom && priorityEditingFrom.path === path && priorityEditingFrom.scope !== priorityDraftScope) {
-      if (priorityEditingFrom.scope === "chat") session.setNotePriority(path, "normal");
-      else removeMessagePriority(path);
-    }
     if (priorityDraftScope === "chat") {
+      removeMessagePriority(path);
       session.setNotePriority(path, priorityDraftMode);
     } else {
+      if (state.notePriorities.some(item => item.path === path)) session.setNotePriority(path, "normal");
       messagePriorities = [...messagePriorities.filter(item => item.path !== path), { path, mode: priorityDraftMode }];
     }
     priorityDraftNote = "";
-    priorityEditingFrom = null;
   }
   function removeMessagePriority(path) {
     messagePriorities = messagePriorities.filter(item => item.path !== path);
@@ -301,6 +329,14 @@
     return toolActivityMode === "visible" ? "Tool calls: visible"
       : toolActivityMode === "collapsed" ? "Tool calls: collapsed" : "Tool calls: hidden";
   }
+  function cyclePrivacyNotices() {
+    privacyNoticeMode = privacyNoticeMode === "visible" ? "collapsed"
+      : privacyNoticeMode === "collapsed" ? "hidden" : "visible";
+  }
+  function privacyNoticeLabel() {
+    return privacyNoticeMode === "visible" ? "Privacy notices: visible"
+      : privacyNoticeMode === "collapsed" ? "Privacy notices: collapsed" : "Privacy notices: hidden";
+  }
   // Obsidian styles a global .notice class (toast margins), so the transcript uses its own name.
   const cssRole = (role) => (role === "notice" ? "chat-notice" : role);
 
@@ -348,8 +384,7 @@
     </div>
     <div class="mode-buttons">
       <button class="tool-activity-mode" title="Change tool call display" onclick={cycleToolActivity}>{toolActivityLabel()}</button>
-      <button class="tool-activity-mode" title="Show or hide privacy scan notices in the chat" aria-pressed={privacyNoticesHidden}
-        onclick={() => privacyNoticesHidden = !privacyNoticesHidden}>Privacy notices: {privacyNoticesHidden ? "hidden" : "visible"}</button>
+      <button class="tool-activity-mode" title="Change privacy notice display" onclick={cyclePrivacyNotices}>{privacyNoticeLabel()}</button>
     </div>
     <div class="menu-wrap">
       <button class="icon" aria-label="Conversation actions" aria-haspopup="menu" aria-expanded={menuOpen}
@@ -400,7 +435,7 @@
     />
     <div class="subpanels-footer">Chat</div>
 
-    <div class="transcript" class:hide-privacy={privacyNoticesHidden} bind:this={scroller} aria-live="polite">
+    <div class="transcript" bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
       <div class="empty">
         <div class="empty-icon" aria-hidden="true" use:icon={"message-circle"}></div>
@@ -425,8 +460,18 @@
             </div>
           </details>
         {/if}
+      {:else if isPrivacyNotice(message)}
+        {#if privacyNoticeMode !== "hidden"}
+          <details class="tool-activity privacy-notice" open={privacyNoticeMode === "visible"}>
+            <summary>
+              <span class="tool-argument" title={message.content}>{compactToolArgument(message.content)}</span>
+              <span>Privacy notice</span>
+            </summary>
+            <div class="tool-decision">{message.content}</div>
+          </details>
+        {/if}
       {:else}
-      <div class="row {cssRole(message.role)}" class:privacy-notice={isPrivacyNotice(message)}>
+      <div class="row {cssRole(message.role)}">
         <div class="bubble {cssRole(message.role)}">
           {#if message.role === "assistant"}
             <div class="md" use:markdown={message.content}></div>
@@ -450,6 +495,23 @@
           {/if}
           {#if message.sentRequests?.length}
             <SentRequests requests={message.sentRequests} />
+          {/if}
+          {#if message.priorityTrace}
+            {@const pt = message.priorityTrace}
+            <details class="sent-payload">
+              <summary>Pins &amp; priorities ({new Set([...pt.pinnedPaths, ...pt.priorityPaths, ...pt.chatNotes.map(n => n.path)]).size})</summary>
+              <div class="sent-message-body priority-trace-body">
+                {#if pt.pinnedPaths.length}
+                  <div><strong>Pinned (turn):</strong> {pt.pinnedPaths.join(", ")}</div>
+                {/if}
+                {#if pt.priorityPaths.length}
+                  <div><strong>High priority (turn):</strong> {pt.priorityPaths.join(", ")}</div>
+                {/if}
+                {#if pt.chatNotes.length}
+                  <div><strong>Chat state at end:</strong> {pt.chatNotes.map(n => `${n.mode === "pin" ? "Pin" : "High"}: ${n.path}`).join(", ")}</div>
+                {/if}
+              </div>
+            </details>
           {/if}
         {/if}
       </div>
@@ -619,9 +681,9 @@
       {#if messagePriorities.length || state.notePriorities.length}
         <div class="priority-chips" aria-label="Prioritized and pinned notes">
           {#each state.notePriorities as item (`chat:${item.path}`)}
-            <span class="priority-chip chat" class:pin={item.mode === "pin"}>
+            <span class="priority-chip chat" class:pin={item.mode === "pin"} class:unindexed={unindexedSet.has(item.path)}>
               <button type="button" class="priority-chip-edit"
-                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} chat note: {item.path}"
+                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} chat note: {item.path}{unindexedSet.has(item.path) ? ' (not indexed)' : ''}"
                 onclick={() => editPriorityChip(item, "chat")}>
                 <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
                 <span class="priority-path" class:long={item.path.length > 10}><span class="priority-path-text">{item.path}</span></span>
@@ -631,9 +693,9 @@
             </span>
           {/each}
           {#each messagePriorities as item (`msg:${item.path}`)}
-            <span class="priority-chip" class:pin={item.mode === "pin"}>
+            <span class="priority-chip" class:pin={item.mode === "pin"} class:unindexed={unindexedSet.has(item.path)}>
               <button type="button" class="priority-chip-edit"
-                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} message note: {item.path}"
+                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} message note: {item.path}{unindexedSet.has(item.path) ? ' (not indexed)' : ''}"
                 onclick={() => editPriorityChip(item, "message")}>
                 <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
                 <span class="priority-path" class:long={item.path.length > 10}><span class="priority-path-text">{item.path}</span></span>
@@ -642,6 +704,15 @@
             </span>
           {/each}
         </div>
+        {#if !priorityPickerOpen && (vaultEmbeddingsDisabled || unindexedPriorityPaths.length)}
+          <div class="priority-warning" role="status">
+            {#if vaultEmbeddingsDisabled}
+              Vault embeddings are off — pins and priorities won't apply until enabled.
+            {:else}
+              Not indexed: {unindexedPriorityPaths.join(", ")}.
+            {/if}
+          </div>
+        {/if}
       {/if}
       {#if priorityPickerOpen}
         <div class="priority-panel" aria-label="Prioritize or pin notes">
@@ -654,6 +725,20 @@
           </div>
           <NotePicker notes={availableVaultNotes} activeNotePath={app?.workspace?.getActiveFile?.()?.path || ""}
             selected={priorityDraftNote} listId="{tooltipId}-priority-notes" onselect={path => { priorityDraftNote = path; }} />
+          {#if vaultEmbeddingsDisabled}
+            <div class="priority-warning" role="status">
+              Vault embeddings are off for this message — pins and priorities won't apply until you enable Vault embeddings.
+            </div>
+          {/if}
+          {#if unindexedDraft}
+            <div class="priority-warning" role="status">
+              Selected note is not yet indexed in embeddings.
+            </div>
+          {:else if unindexedPriorityPaths.length}
+            <div class="priority-warning" role="status">
+              Not yet indexed: {unindexedPriorityPaths.join(", ")}. Index these notes for pins/priorities to take effect.
+            </div>
+          {/if}
           <div class="priority-controls">
             <select aria-label="Priority level" bind:value={priorityDraftMode}>
               <option value="high">High priority (boost)</option>
@@ -780,8 +865,7 @@
   .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
   .bubble.error { background: var(--llms-error-fill); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
   .bubble.chat-notice { color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small)); }
-  .row.privacy-notice { background: transparent; padding: 0; }
-  .transcript.hide-privacy .row.privacy-notice { display: none; }
+  .tool-activity.privacy-notice { background: var(--background-secondary); }
   .bubble.chat-notice { background: var(--llms-surface-sunken); border-radius: 8px; padding: 4px 10px; }
   .chat :global(.plain) { white-space: pre-wrap; }
   .md > :global(:first-child) { margin-top: 0; }
@@ -796,6 +880,7 @@
   .chat :global(.sent-message-body) { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text;
     font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
   .reasoning-body { max-height: 8em; }
+  .priority-trace-body { display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
   .chat :global(.queue > .decision-buttons) { margin-top: 8px; }
   .chat :global(.decision-buttons) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
   /* Shared with the prompt and inspector components, so these reach into them but stay scoped to this panel. */
@@ -895,6 +980,10 @@
     max-width: 100%; padding: 0 4px 0 3px; border-radius: 999px; border: 1px solid var(--background-modifier-border);
     background: var(--background-primary); box-shadow: var(--shadow-s); line-height: 1.2; box-sizing: border-box; }
   .priority-chip.chat { border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border)); }
+  .priority-chip.unindexed { border-color: color-mix(in srgb, var(--color-orange) 70%, var(--background-modifier-border)); }
+  .priority-warning { flex: none; padding: 4px 8px; border-radius: 6px; font-size: var(--llms-font-smaller, var(--font-ui-smaller));
+    color: var(--llms-text-warning); background: color-mix(in srgb, var(--color-orange) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--color-orange) 38%, transparent); overflow-wrap: anywhere; }
   .priority-chip-edit { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; height: 20px;
     padding: 0 4px; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: inherit; font-size: inherit;
     line-height: inherit; cursor: pointer; }

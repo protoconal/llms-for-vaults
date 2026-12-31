@@ -95,6 +95,10 @@
             <span class="pill {summary.piiScanEnabled ? 'allow' : 'ask'}">{summary.piiScanEnabled ? "On" : "Off"}</span>
           </div>
           <div class="overview-item">
+            <span class="overview-label">Default policy</span>
+            <span class="pill {summary.defaultPiiPolicy === 'deny' ? 'deny' : summary.defaultPiiPolicy === 'redact' ? 'override' : 'ask'}">{summary.defaultPiiPolicy === "deny" ? "Deny" : summary.defaultPiiPolicy === "redact" ? "Redact" : "Ask"}</span>
+          </div>
+          <div class="overview-item">
             <span class="overview-label">Saved defaults</span>
             <span class="pill">{summary.ruleCount} rule{summary.ruleCount === 1 ? "" : "s"} across {summary.noteCount} note{summary.noteCount === 1 ? "" : "s"}</span>
           </div>

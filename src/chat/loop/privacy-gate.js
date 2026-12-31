@@ -1,6 +1,18 @@
 const { findSensitiveContent, redactSensitiveContent, summarizeSensitiveContent } = require("../../policy/pii-scan");
 const { SUBPLUGIN_SOURCE } = require("../../shared/constants");
 const { approveDlp } = require("../../policy/llm-dlp");
+const { piiDefaultPolicyOrAsk } = require("../../policy/policy-values");
+
+function findingEntries(findings, action) {
+  const entries = new Map();
+  for (const finding of findings) {
+    const paths = finding.paths?.length ? finding.paths : [""];
+    for (const path of paths) {
+      entries.set(`${path}\0${finding.ruleId}`, { action, path, ruleId: finding.ruleId, ruleName: finding.name });
+    }
+  }
+  return [...entries.values()];
+}
 
 function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActions, onBeforePrivacyScan,
   onSensitiveContent, onSensitiveContentAutoAction, onExternalSensitiveContent, settings = {}, signal }) {
@@ -49,6 +61,26 @@ function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActio
           continue;
         }
       }
+      const defaultPolicy = piiDefaultPolicyOrAsk(settings.defaultPiiPolicy);
+      if (defaultPolicy === "deny") {
+        const entries = findingEntries(findings, "block");
+        if (typeof onSensitiveContentAutoAction === "function") {
+          await onSensitiveContentAutoAction({ action: "block", source: "global", entries });
+        }
+        const summary = entries.map(item => item.path ? `${item.ruleName} on ${item.path}` : item.ruleName).join(", ");
+        throw new Error(`Chat request blocked by default privacy policy (${summary}).`);
+      }
+      if (defaultPolicy === "redact") {
+        const redacted = redactSensitiveContent(conversation, rules, approved, silencedPiiRules);
+        const changed = redacted.some((msg, idx) => msg !== conversation[idx]);
+        if (changed) {
+          conversation.splice(0, conversation.length, ...redacted);
+          if (typeof onSensitiveContentAutoAction === "function") {
+            await onSensitiveContentAutoAction({ action: "redact", source: "global", entries: findingEntries(findings, "redact") });
+          }
+          continue;
+        }
+      }
       const approval = typeof onSensitiveContent === "function"
         ? await onSensitiveContent(summarizeSensitiveContent(findings))
         : false;
@@ -73,10 +105,13 @@ function createPrivacyGate({ rules, conversation, silencedPiiRules, notePiiActio
     } }] };
     const findings = findSensitiveContent([message], rules);
     if (findings.length) {
+      const source = task.tool.external.source === SUBPLUGIN_SOURCE ? "Obsidian subplugin" : "MCP";
+      if (piiDefaultPolicyOrAsk(settings.defaultPiiPolicy) === "deny") {
+        throw new Error(`${source} request blocked by default privacy policy: privacy rules matched.`);
+      }
       const approval = typeof onExternalSensitiveContent === "function" &&
         await onExternalSensitiveContent(summarizeSensitiveContent(findings), task.tool.external.destination);
       if (approval !== true) {
-        const source = task.tool.external.source === SUBPLUGIN_SOURCE ? "Obsidian subplugin" : "MCP";
         throw new Error(`${source} request blocked: privacy rules matched and the content was not approved.`);
       }
     }

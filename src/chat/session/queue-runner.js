@@ -158,6 +158,16 @@ async function processQueue(session) {
             session.requestTraceEntries.push(...result.sentRequests);
           }
           if (result.reasoning) session.reasoningTraces.set(assistantEntry, result.reasoning);
+          const turnPinned = [...(job.pinnedPaths || [])];
+          const turnPriority = [...(job.priorityPaths || [])];
+          const chatNotes = [...session.notePriorities.entries()].map(([path, mode]) => ({ path, mode }));
+          if (turnPinned.length || turnPriority.length || chatNotes.length) {
+            session.priorityTraces.set(assistantEntry, {
+              pinnedPaths: turnPinned,
+              priorityPaths: turnPriority,
+              chatNotes
+            });
+          }
           session.transcript = [...session.transcript,
             ...(result.wasCompacted ? [{ role: "notice", content: "Earlier conversation was summarized for context; the full transcript is retained." }] : []),
             assistantEntry];

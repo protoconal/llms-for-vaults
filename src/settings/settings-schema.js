@@ -26,6 +26,7 @@ const DEFAULTS = {
   toolPolicies: Object.fromEntries(TOOL_NAMES.map(name => [name, name === "ask_user" ? "allow" : "ask"])),
   subpluginTools: {},
   piiScanEnabled: true,
+  defaultPiiPolicy: "ask",
   ...DLP_DEFAULTS,
   piiRules: DEFAULT_PII_RULES.map(rule => ({ ...rule, targets: [...rule.targets] })),
   piiRuleColors: {},

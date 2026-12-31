@@ -469,6 +469,34 @@ test("redacting PII replaces matches before sending and reports the redacted pay
   assert.equal(JSON.stringify(contextEvents).includes("secret@example.com"), false);
 });
 
+test("global default privacy policy redacts or denies unmatched findings without prompting", async t => {
+  quiet(t);
+  const emailRule = { id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"] };
+  const msg = { role: "user", content: "Email me at secret@example.com" };
+
+  const denyClient = new ModelClient({ ...settings, piiScanEnabled: true, defaultPiiPolicy: "deny", piiRules: [emailRule] });
+  const denyEvents = [];
+  await assert.rejects(denyClient.chat([msg], {
+    onSensitiveContentAutoAction: event => denyEvents.push(event),
+    onSensitiveContent: () => { throw new Error("should not prompt"); }
+  }), /blocked by default privacy policy.*Email address/);
+  assert.equal(requests.length, 0);
+  assert.equal(denyEvents[0].action, "block");
+  assert.equal(denyEvents[0].source, "global");
+
+  respond = () => ok({ role: "assistant", content: "ok" });
+  const redactClient = new ModelClient({ ...settings, piiScanEnabled: true, defaultPiiPolicy: "redact", piiRules: [emailRule] });
+  const redactEvents = [];
+  assert.equal(await redactClient.chat([msg], {
+    onSensitiveContentAutoAction: event => redactEvents.push(event),
+    onSensitiveContent: () => { throw new Error("should not prompt"); }
+  }), "ok");
+  assert.equal(requests.length, 1);
+  assert.equal(JSON.parse(requests[0].body).messages[0].content, "Email me at [REDACTED: Email address]");
+  assert.equal(redactEvents[0].action, "redact");
+  assert.equal(redactEvents[0].source, "global");
+});
+
 test("note privacy defaults auto-block or auto-redact attributed files and session tool policies override Ask", async t => {
   quiet(t);
   const { annotateFileSources } = require("../../src/policy/pii-scan");

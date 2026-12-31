@@ -15,7 +15,7 @@ const ADJUSTED_EMBEDDINGS_SEARCH_TOOL = {
   type: "function",
   function: {
     name: "adjusted_embeddings_search",
-    description: "Semantic search of indexed notes with optional priority boost for selected notes, pinned note excerpts, and optional relevance cutoff override.",
+    description: "Semantic search of indexed notes with optional priority boost for selected notes, pinned note excerpts, and optional relevance cutoff override. Client/chat selections are automatically merged with any paths passed by the model (deduplicated; pins take precedence over priority boosts).",
     parameters: {
       type: "object",
       properties: {
@@ -24,13 +24,13 @@ const ADJUSTED_EMBEDDINGS_SEARCH_TOOL = {
           type: "array",
           items: { type: "string", minLength: 1, maxLength: 1000 },
           maxItems: 50,
-          description: "Optional vault paths to boost in relevance ranking."
+          description: "Optional vault paths to boost in relevance ranking, merged with any client-selected high-priority notes for the chat or message."
         },
         pinnedPaths: {
           type: "array",
           items: { type: "string", minLength: 1, maxLength: 1000 },
           maxItems: 20,
-          description: "Optional vault paths to include as best-matching pinned excerpts."
+          description: "Optional vault paths to include as best-matching pinned excerpts (falling back to the first chunk when no candidate matches), merged with any client-pinned notes for the chat or message."
         },
         skipCutoff: {
           type: "boolean",

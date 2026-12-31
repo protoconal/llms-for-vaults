@@ -6,6 +6,8 @@ const { TOOL_NAMES, sanitizeHostList } = require("./settings-schema");
 const { DLP_DEFAULTS } = require("../shared/constants");
 const { validateDlpSettings, scanDlp } = require("../policy/llm-dlp");
 const { saveSetting } = require("./save-setting");
+const { addPiiPolicyOptions } = require("./controls");
+const { piiDefaultPolicyOrAsk } = require("../policy/policy-values");
 const { t } = require("../shared/i18n");
 
 const EXAMPLE_MEDIA_HOST = "upload.wikimedia.org";
@@ -138,6 +140,20 @@ function privacyPanel(el, plugin, { app, redraw }) {
     };
     const patternsCard = privacyCard(t("settings.privacy.patternsCardTitle"));
     patternsCard.createDiv({ cls: "llms-notice", text: t("settings.privacy.patternsNotice") });
+    const defaultPolicySetting = new Setting(patternsCard)
+      .setName(t("settings.privacy.defaultPolicyName"))
+      .setDesc(t("settings.privacy.defaultPolicyDesc"))
+      .addDropdown(dropdown => addPiiPolicyOptions(dropdown)
+        .setValue(piiDefaultPolicyOrAsk(plugin.settings.defaultPiiPolicy))
+        .onChange(async value => {
+          const previous = plugin.settings.defaultPiiPolicy;
+          try { await saveSetting(plugin, "defaultPiiPolicy", piiDefaultPolicyOrAsk(value)); }
+          catch (error) {
+            dropdown.setValue(piiDefaultPolicyOrAsk(previous));
+            new Notice(t("settings.privacy.defaultPolicyNotSaved", { message: error.message }));
+          }
+        }));
+    defaultPolicySetting.settingEl?.addClass?.("llms-policy-default");
     const importInput = patternsCard.createEl("input", { attr: { type: "file", accept: "application/json,.json" } });
     importInput.hidden = true;
     importInput.onchange = async () => {

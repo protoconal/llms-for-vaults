@@ -1,6 +1,6 @@
 const { DEFAULT_PII_RULES } = require("../../policy/pii-rules");
 const { getToolPolicy } = require("../../policy/tool-policy");
-const { TOOL_POLICY_VALUES, toolPolicyOrAsk } = require("../../policy/policy-values");
+const { TOOL_POLICY_VALUES, toolPolicyOrAsk, piiDefaultPolicyOrAsk } = require("../../policy/policy-values");
 const { getToolDefinitions } = require("../../tools/tool-catalog");
 const { modelChoiceValue } = require("../../settings/model-providers");
 
@@ -112,6 +112,7 @@ function noteDefaultsSummary(session) {
     .map(rule => ({ id: rule.id, name: rule.name || rule.id }));
   return {
     piiScanEnabled: settings.piiScanEnabled === true,
+    defaultPiiPolicy: piiDefaultPolicyOrAsk(settings.defaultPiiPolicy),
     noteCount: notes.length,
     ruleCount,
     counts,

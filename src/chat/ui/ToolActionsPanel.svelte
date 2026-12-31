@@ -78,7 +78,7 @@
           {/if}
         </div>
         <p class="muted">
-          Global tool policies are configured in Settings → Policy. Session overrides below apply only to this chat and do not affect MCP, subplugin, or personal-information checks.
+          Global tool policies are configured in Settings → Tools Policy. Session overrides below apply only to this chat and do not affect MCP, subplugin, or personal-information checks.
         </p>
       </div>
 

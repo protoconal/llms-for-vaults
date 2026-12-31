@@ -56,6 +56,7 @@ class ChatSession {
     this.requestTraces = new WeakMap();
     this.requestTraceEntries = [];
     this.reasoningTraces = new WeakMap();
+    this.priorityTraces = new WeakMap();
     this.fullContextEvents = [];
     this.fullContextGap = false;
     this.fullContextPriorDecisions = [];
@@ -486,12 +487,13 @@ class ChatSession {
     this.emit();
     this.finishSensitiveContentPermission(pending, { action: "redact" }, "redacted", applied);
   }
-  async reportSensitiveContentAutoAction({ action, entries }) {
+  async reportSensitiveContentAutoAction({ action, entries, source = "note" }) {
     if (!entries?.length) return;
     const verb = action === "block" ? "blocked" : "redacted";
-    const summary = entries.map(item => `${item.ruleName} on ${item.path}`).join(", ");
+    const summary = entries.map(item => item.path ? `${item.ruleName} on ${item.path}` : item.ruleName).join(", ");
+    const origin = source === "global" ? "default privacy policy" : "note default";
     await this.exclusive(async () => {
-      await this.appendNotice(`Privacy scan ${verb} by note default: ${summary}.`, { kind: PRIVACY_NOTICE });
+      await this.appendNotice(`Privacy scan ${verb} by ${origin}: ${summary}.`, { kind: PRIVACY_NOTICE });
     });
     this.emit();
   }
@@ -675,6 +677,7 @@ class ChatSession {
         this.requestTraces = new WeakMap();
         this.requestTraceEntries = [];
         this.reasoningTraces = new WeakMap();
+        this.priorityTraces = new WeakMap();
         this.fullContextEvents = [];
         this.fullContextGap = data.messages.length > 0;
         this.fullContextPriorDecisions = [];

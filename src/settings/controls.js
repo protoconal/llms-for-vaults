@@ -7,4 +7,11 @@ function addPolicyOptions(dropdown) {
     .addOption("deny", t("settings.controls.policyDeny"));
 }
 
-module.exports = { addPolicyOptions };
+// Adds the Ask / Redact / Deny choices to an Obsidian dropdown and returns it.
+function addPiiPolicyOptions(dropdown) {
+  return dropdown.addOption("ask", t("settings.controls.policyAsk"))
+    .addOption("redact", t("settings.controls.policyRedact"))
+    .addOption("deny", t("settings.controls.policyDeny"));
+}
+
+module.exports = { addPolicyOptions, addPiiPolicyOptions };
