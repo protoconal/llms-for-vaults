@@ -272,3 +272,23 @@ test("the remote media host list is sanitized and saved when the field loses foc
   assert.equal(area.getValue(), "upload.wikimedia.org\ncdn.example.com");
   assert.equal(counts().saves, 1);
 });
+
+test("regex privacy scan toggle reads piiScanEnabled, saves changes, and rolls back on failure", async () => {
+  const { plugin, counts } = setup([rule("keep")]);
+  const offToggle = Setting.instances.find(setting => setting.name === "Enable regex privacy scan").toggle;
+  assert.equal(offToggle.value, false);
+
+  await offToggle.change(true);
+  assert.equal(plugin.settings.piiScanEnabled, true);
+  assert.equal(counts().saves, 1);
+
+  await offToggle.change(false);
+  assert.equal(plugin.settings.piiScanEnabled, false);
+  assert.equal(counts().saves, 2);
+
+  plugin.saveSettings = async () => { throw new Error("disk full"); };
+  await offToggle.change(true);
+  assert.equal(plugin.settings.piiScanEnabled, false);
+  assert.equal(offToggle.value, false);
+  assert.match(notices.at(-1), /Privacy scan setting not saved: disk full/);
+});

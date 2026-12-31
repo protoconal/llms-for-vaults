@@ -29,17 +29,30 @@
   // Assistant replies are Markdown; render them with Obsidian so links, code and lists match the vault theme.
   // Remote media in a reply stays a placeholder until the user reviews and approves loading it (see remote-media.js).
   const mediaGate = $derived(remoteMediaGate(session.plugin, session, app));
-  function markdown(text) {
-    return node => {
+  // Reuse the same attachment function for unchanged text/gate so unrelated session.emit() updates (e.g. text size
+  // or new messages) do not tear down and re-render existing Markdown replies or reset approved remote media.
+  const markdownAttachments = new Map();
+  function markdown(slot, text, gate) {
+    const cached = markdownAttachments.get(slot);
+    if (cached && cached.text === text && cached.gate === gate) return cached.fn;
+    const fn = node => {
       let active = true;
       if (!MarkdownRenderer || !MarkdownRenderer.render) { node.textContent = text; return; }
       renderGatedMarkdown(node, text, (source, staging) => {
         if (!active) return Promise.resolve();
         return MarkdownRenderer.render(app, source, staging, "", owner);
-      }, { ...mediaGate, isCurrent: () => active }).catch(() => { if (active) node.textContent = text; });
+      }, { ...gate, isCurrent: () => active }).catch(() => { if (active) node.textContent = text; });
       return () => { active = false; };
     };
+    markdownAttachments.set(slot, { text, gate, fn });
+    return fn;
   }
+  $effect(() => {
+    const length = chatState.transcript.length;
+    for (const key of markdownAttachments.keys()) {
+      if (key >= length) markdownAttachments.delete(key);
+    }
+  });
 
   async function copy(text, index) {
     try { await navigator.clipboard.writeText(text); copied = index; setTimeout(() => { if (copied === index) copied = -1; }, 1200); }
@@ -101,7 +114,7 @@
     <div class="row {cssRole(message.role)}">
       <div class="bubble {cssRole(message.role)}">
         {#if message.role === "assistant"}
-          <div class="md" {@attach markdown(message.content)}></div>
+          <div class="md" {@attach markdown(i, message.content, mediaGate)}></div>
         {:else}
           <div class="plain">{message.content}</div>
         {/if}
@@ -200,7 +213,7 @@
   .row-actions { display: flex; align-items: center; gap: 6px; }
   .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
   .row:hover .copy, .copy:focus-visible { opacity: 1; }
-  .reasoning-body { max-height: 8em; }
+  :global(.chat .sent-message-body).reasoning-body { max-height: 8em; }
   .priority-trace-body { display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
   .typing { display: flex; gap: 4px; padding: 12px 14px; }
   .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: bounce 1.2s infinite ease-in-out; }

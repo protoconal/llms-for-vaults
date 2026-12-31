@@ -45,15 +45,30 @@ class ChatView extends PanelView {
   // Keeps the chat usable in a narrow sidebar. The classes are set here rather than selected with CSS :has(), whose
   // broad selector invalidation is costly on every workspace change.
   markContainers(on) {
-    for (const [selector, name] of [[".workspace-tabs", "llms-chat-tabs"],
-      [".workspace-split.mod-left-split, .workspace-split.mod-right-split", "llms-chat-split"]]) {
-      this.containerEl?.closest?.(selector)?.classList.toggle(name, on);
+    if (on) {
+      this._markedContainers = [];
+      for (const [selector, name] of [[".workspace-tabs", "llms-chat-tabs"],
+        [".workspace-split.mod-left-split, .workspace-split.mod-right-split", "llms-chat-split"]]) {
+        const container = this.containerEl?.closest?.(selector);
+        if (!container) continue;
+        container.classList.add(name);
+        this._markedContainers.push([container, name]);
+      }
+      return;
+    }
+    const targets = this._markedContainers || [];
+    this._markedContainers = [];
+    for (const [container, name] of targets) {
+      const otherOpen = [...(container.querySelectorAll?.('.workspace-leaf-content[data-type="llms-chat"]') || [])]
+        .some(el => el !== this.containerEl);
+      if (!otherOpen) container.classList.remove(name);
     }
   }
   async onOpen() {
     this.prepare();
     this.markContainers(true);
     await this.manager.ready;
+    this.markContainers(true);
     this.component = mount(ChatManagerPanel, { target: this.contentEl, props: { manager: this.manager, app: this.plugin.app, owner: this } });
   }
   async onClose() {

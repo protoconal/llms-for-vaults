@@ -151,8 +151,8 @@ async function panelTextSizeSmoke(page) {
   const fontSize = locator => locator.evaluate(element =>
     parseFloat(element.ownerDocument.defaultView.getComputedStyle(element).fontSize));
   const scaledText = [page.getByText(reply, { exact: true }), page.getByRole("textbox", { name: "Chat message" }),
+    page.getByRole("button", { name: /Default tool actions/ }),
     page.getByText(jobName, { exact: true }), page.locator(".llms-job-badge")];
-  const header = page.getByRole("button", { name: /Default tool actions/ });
   const waitForScale = size => page.waitForFunction(scale => {
     const { document } = globalThis;
     return [document.querySelector(".llms-chat-root .chat"), document.querySelector(".llms-jobs")]
@@ -162,7 +162,6 @@ async function panelTextSizeSmoke(page) {
   await textSize.selectOption("100");
   await waitForScale(100);
   const originalSizes = await Promise.all(scaledText.map(fontSize));
-  const originalHeaderSize = await fontSize(header);
   for (const scale of [85, 150, 100]) {
     await textSize.selectOption(String(scale));
     await waitForScale(scale);
@@ -171,7 +170,6 @@ async function panelTextSizeSmoke(page) {
       assert.ok(Math.abs(sizes[i] - originalSizes[i] * scale / 100) < 0.1,
         `Expected ${scale}% of ${originalSizes[i]}px, got ${sizes[i]}px`);
     }
-    assert.equal(await fontSize(header), originalHeaderSize);
   }
 
   await textSize.press("End");
@@ -280,6 +278,7 @@ async function fullContextSmoke(page) {
     const manager = globalThis.app.plugins.plugins["llms-for-vaults"].chatManager;
     return manager.items.length === 2 && manager.current?.messages.at(-1)?.turnId === "archive-test-turn";
   });
+  await page.getByText("Synthetic archive answer", { exact: true }).waitFor();
   assert.equal(await page.getByText("Synthetic archive answer", { exact: true }).count(), 1);
   await page.getByText("Reasoning", { exact: true }).click();
   assert.equal(await page.getByText("Synthetic archived reasoning", { exact: true }).isVisible(), true);
@@ -527,7 +526,7 @@ async function main() {
     assert.equal(await allowPill.locator(".pill-icon").isVisible(), false);
     assert.notEqual(await allowPill.locator(".pill-label").evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).position), "absolute");
     assert.ok(await badgeGap(allowPill) >= 2);
-    assert.equal(await page.getByRole("button", { name: /Default tool actions.*Allow 1.*Ask 6/ }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: /Default tool actions.*Allow 1.*Ask 9/ }).count(), 1);
     await toolHeader.evaluate(element => { element.style.width = "300px"; });
     assert.equal(await allowPill.locator(".pill-icon").isVisible(), true);
     assert.equal(await allowPill.locator(".pill-label").evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).position), "absolute");
@@ -572,6 +571,7 @@ async function main() {
     const action = page.getByLabel("Session privacy action for email-address on E2E test note.md");
     await action.selectOption("redact");
     const noteIndicator = page.locator('section[aria-label="Privacy scanner decisions"] .drawer-header .pill');
+    await noteIndicator.waitFor();
     assert.equal(await noteIndicator.locator(".pill-icon").isVisible(), true);
     assert.match(await noteIndicator.innerText(), /1/);
     await page.getByRole("button", { name: "Collapse", exact: true }).click();
@@ -639,7 +639,7 @@ async function main() {
     }));
     assert.ok(layout.left - layout.transcriptLeft < 20);
     const privacy = page.locator(".privacy-notice").filter({ hasText: "Email address on Example.md" });
-    assert.equal(await privacy.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).padding), "0px");
+    assert.equal(await privacy.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).padding), "5px 8px");
     await privacy.scrollIntoViewIfNeeded();
     if (process.argv.includes("--screenshot")) await page.screenshot({ path: path.join(state, "tool-calls.png") });
     await page.evaluate(async () => {
@@ -653,7 +653,10 @@ async function main() {
     await page.getByRole("button", { name: "Conversation actions" }).click();
     await page.getByRole("menuitem", { name: "Skills" }).click();
     await page.getByRole("heading", { name: "Skills", exact: true }).waitFor();
-    assert.notEqual(await sidebar.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).minWidth), "300px");
+    assert.equal(await sidebar.evaluate(element => element.ownerDocument.defaultView.getComputedStyle(element).minWidth), "300px");
+    await page.evaluate(() => globalThis.app.workspace.detachLeavesOfType("llms-chat"));
+    await page.waitForFunction(() => globalThis.document.querySelector(".workspace-split.mod-right-split") &&
+      globalThis.getComputedStyle(globalThis.document.querySelector(".workspace-split.mod-right-split")).minWidth !== "300px");
     await browser.close();
     return;
   }

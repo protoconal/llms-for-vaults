@@ -381,9 +381,6 @@ class LLMSettings extends PluginSettingTab {
           await plugin.saveSettings();
         }));
     fallback.settingEl.addClass("llms-policy-default");
-    this.toggle(el, t("settings.policy.piiScanName"),
-      t("settings.policy.piiScanDesc"),
-      "piiScanEnabled");
     for (const tool of getToolDefinitions()) {
       const name = tool.function.name;
       new Setting(el).setName(name).setDesc(tool.function.description)

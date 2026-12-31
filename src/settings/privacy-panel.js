@@ -141,6 +141,16 @@ function privacyPanel(el, plugin, { app, redraw }) {
     };
     const patternsCard = privacyCard(t("settings.privacy.patternsCardTitle"));
     patternsCard.createDiv({ cls: "llms-notice", text: t("settings.privacy.patternsNotice") });
+    new Setting(patternsCard).setName(t("settings.privacy.piiScanEnabledName"))
+      .setDesc(t("settings.privacy.piiScanEnabledDesc"))
+      .addToggle(toggle => toggle.setValue(plugin.settings.piiScanEnabled === true).onChange(async value => {
+        try {
+          await saveSetting(plugin, "piiScanEnabled", value);
+        } catch (error) {
+          toggle.setValue(plugin.settings.piiScanEnabled === true);
+          new Notice(t("settings.privacy.piiScanNotSaved", { message: error.message }));
+        }
+      }));
     const defaultPolicySetting = new Setting(patternsCard)
       .setName(t("settings.privacy.defaultPolicyName"))
       .setDesc(t("settings.privacy.defaultPolicyDesc"))

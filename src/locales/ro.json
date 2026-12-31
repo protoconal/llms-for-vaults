@@ -139,8 +139,6 @@
   "settings.policy.toolPoliciesHeading": "Tool call policies",
   "settings.policy.defaultPolicyName": "Default policy",
   "settings.policy.defaultPolicyDesc": "Used for new and unconfigured built-in tools. MCP and Obsidian subplugin tools have separate per-tool policies. Deny policies cannot be bypassed by the chat-session approval bypass.",
-  "settings.policy.piiScanName": "Scan chat requests for personal information",
-  "settings.policy.piiScanDesc": "Checks outbound chat messages and MCP or Obsidian subplugin tool arguments. Matches require separate approval for each destination; file-specific chat exceptions do not apply to tool calls.",
   "settings.policy.subpluginToolsHeading": "Trusted Obsidian subplugin tools",
   "settings.policy.subpluginToolsDesc": "These tools run in-process with Obsidian's existing privileges; registration does not sandbox or restrict them. Each tool is disabled until explicitly enabled.",
   "settings.policy.noSubpluginTools": "No trusted Obsidian subplugin tools are currently registered.",
