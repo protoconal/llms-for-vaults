@@ -1,0 +1,14 @@
+# Crowdin CLI configuration for the interface translations (see docs/development.md#localization).
+# The project ID and token come from the CROWDIN_PROJECT_ID variable and CROWDIN_PERSONAL_TOKEN secret.
+project_id_env: CROWDIN_PROJECT_ID
+api_token_env: CROWDIN_PERSONAL_TOKEN
+preserve_hierarchy: true
+files:
+  - source: /src/locales/en.json
+    # File names must match Obsidian's language codes ("de", "zh", "zh-TW", "pt-BR").
+    translation: /src/locales/%two_letters_code%.json
+    type: i18next_json
+    languages_mapping:
+      two_letters_code:
+        zh-TW: zh-TW
+        pt-BR: pt-BR

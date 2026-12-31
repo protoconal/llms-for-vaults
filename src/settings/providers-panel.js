@@ -3,6 +3,7 @@ const { randomUUID } = require("node:crypto");
 const { MODEL_KINDS, applyModelSelection, fetchProviderModels, validateProvider, modelChoiceValue, selectModel } = require("./model-providers");
 const { saveSetting } = require("./save-setting");
 const { clearProviderSecret, secureStorageAvailable } = require("./secrets");
+const { t } = require("../shared/i18n");
 
 class DiscoverModelsModal extends Modal {
   constructor(app, plugin, provider, discovered, onSaved) {
@@ -16,16 +17,16 @@ class DiscoverModelsModal extends Modal {
     this.selected = { chat: new Set(), embedding: new Set() };
   }
   onOpen() {
-    this.titleEl.setText(`Add models from ${this.provider.name}`);
-    new Setting(this.contentEl).setName("Model type")
-      .setDesc("Choose whether to add selected IDs to chat models or embedding models.")
+    this.titleEl.setText(t("settings.providers.addModelsTitle", { provider: this.provider.name }));
+    new Setting(this.contentEl).setName(t("settings.providers.modelTypeName"))
+      .setDesc(t("settings.providers.modelTypeDesc"))
       .addDropdown(dropdown => dropdown
-        .addOption("chat", "Chat models")
-        .addOption("embedding", "Embedding models")
+        .addOption("chat", t("settings.providers.chatModelsOption"))
+        .addOption("embedding", t("settings.providers.embeddingModelsOption"))
         .setValue(this.kind)
         .onChange(value => { this.kind = value; this.renderList(); }));
-    new Setting(this.contentEl).setName("Filter")
-      .addText(text => text.setPlaceholder("Filter model IDs…").onChange(value => {
+    new Setting(this.contentEl).setName(t("settings.providers.filterName"))
+      .addText(text => text.setPlaceholder(t("settings.providers.filterPlaceholder")).onChange(value => {
         this.filter = value.trim().toLowerCase();
         this.renderList();
       }));
@@ -33,7 +34,7 @@ class DiscoverModelsModal extends Modal {
     this.statusSetting = new Setting(this.contentEl);
     this.statusSetting.addButton(button => {
       this.saveButton = button;
-      button.setButtonText("Add selected").setCta().onClick(() => this.saveSelected());
+      button.setButtonText(t("settings.providers.addSelected")).setCta().onClick(() => this.saveSelected());
     });
     this.renderList();
   }
@@ -43,11 +44,11 @@ class DiscoverModelsModal extends Modal {
     const all = this.discovered[this.kind] || [];
     const matching = this.filter ? all.filter(id => id.toLowerCase().includes(this.filter)) : all;
     if (!matching.length) {
-      this.listEl.createDiv({ cls: "setting-item-description", text: all.length ? "No models match the current filter." : "No models available for this type." });
+      this.listEl.createDiv({ cls: "setting-item-description", text: all.length ? t("settings.providers.noModelsMatch") : t("settings.providers.noModelsAvailable") });
     } else {
       for (const id of matching) {
         const already = existing.has(id);
-        new Setting(this.listEl).setName(id).setDesc(already ? "Already added" : "")
+        new Setting(this.listEl).setName(id).setDesc(already ? t("settings.providers.alreadyAdded") : "")
           .addToggle(toggle => toggle
             .setValue(already || this.selected[this.kind].has(id))
             .setDisabled(already)
@@ -62,7 +63,7 @@ class DiscoverModelsModal extends Modal {
   }
   updateSummary() {
     const total = this.selected.chat.size + this.selected.embedding.size;
-    this.statusSetting.setDesc(total ? `${total} new model${total === 1 ? "" : "s"} selected.` : "Select one or more models to add.");
+    this.statusSetting.setDesc(total ? t("settings.providers.modelsSelected", { count: total }) : t("settings.providers.selectModelsPrompt"));
     this.saveButton.setDisabled(total === 0);
   }
   async saveSelected() {
@@ -78,7 +79,7 @@ class DiscoverModelsModal extends Modal {
     };
     try {
       const target = settings.modelProviders.find(item => item.id === this.provider.id);
-      if (!target) throw new Error("Provider no longer exists.");
+      if (!target) throw new Error(t("settings.providers.providerMissing"));
       for (const kind of MODEL_KINDS) {
         const property = `${kind}Models`;
         const additions = [...this.selected[kind]].filter(id => !target[property].includes(id));
@@ -90,12 +91,12 @@ class DiscoverModelsModal extends Modal {
     } catch (error) {
       Object.assign(settings, previous);
       this.statusSetting.setDesc(error.message);
-      new Notice(`Models not added: ${error.message}`, 10000);
+      new Notice(t("settings.providers.modelsNotAdded", { error: error.message }), 10000);
       this.saveButton.setDisabled(false);
       return;
     }
     this.close();
-    new Notice(`Added ${total} model${total === 1 ? "" : "s"} to ${this.provider.name}.`);
+    new Notice(t("settings.providers.modelsAdded", { count: total, provider: this.provider.name }));
     this.onSaved();
   }
   onClose() { this.contentEl.empty(); }
@@ -112,31 +113,31 @@ class ProviderModal extends Modal {
   }
   onOpen() {
     const provider = this.provider;
-    this.titleEl.setText("Model provider");
-    new Setting(this.contentEl).setName("Name")
+    this.titleEl.setText(t("settings.providers.providerModalTitle"));
+    new Setting(this.contentEl).setName(t("settings.providers.providerNameName"))
       .addText(text => text.setValue(provider.name).onChange(value => { provider.name = value.trim(); }));
-    new Setting(this.contentEl).setName("API type")
-      .addDropdown(dropdown => dropdown.addOption("ollama", "Ollama").addOption("openai", "OpenAI-compatible")
+    new Setting(this.contentEl).setName(t("settings.providers.apiTypeName"))
+      .addDropdown(dropdown => dropdown.addOption("ollama", t("settings.providers.apiTypeOllama")).addOption("openai", t("settings.providers.apiTypeOpenai"))
         .setValue(provider.type).onChange(value => { provider.type = value; }));
-    new Setting(this.contentEl).setName("Base URL").setDesc("Ollama root or OpenAI-compatible API base, including /v1. Changing an active embedding endpoint requires a new collection and reindex.")
+    new Setting(this.contentEl).setName(t("settings.providers.baseUrlName")).setDesc(t("settings.providers.baseUrlDesc"))
       .addText(text => text.setValue(provider.url).onChange(value => { provider.url = value.trim(); }));
-    new Setting(this.contentEl).setName("API key")
+    new Setting(this.contentEl).setName(t("settings.providers.apiKeyName"))
       .setDesc(secureStorageAvailable(this.app)
-        ? "Optional bearer token; stored in Obsidian's secret storage, not in the vault."
-        : "Optional bearer token. This Obsidian version has no secret storage (needs 1.11.4 or later), so it is stored unencrypted in plugin data inside the vault.")
+        ? t("settings.providers.apiKeyDescSecure")
+        : t("settings.providers.apiKeyDescInsecure"))
       .addText(text => {
         text.inputEl.type = "password";
         text.setValue(provider.key).onChange(value => { provider.key = value.trim(); });
       });
-    for (const [kind, label] of [["chat", "Chat models"], ["embedding", "Embedding models"]]) {
+    for (const [kind, label] of [["chat", t("settings.providers.chatModelsName")], ["embedding", t("settings.providers.embeddingModelsName")]]) {
       const property = `${kind}Models`;
-      new Setting(this.contentEl).setName(label).setDesc("One model ID per line, as understood by the endpoint.")
+      new Setting(this.contentEl).setName(label).setDesc(t("settings.providers.modelListDesc"))
         .addTextArea(text => text.setValue(provider[property].join("\n")).onChange(value => {
           provider[property] = value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
         }));
     }
     const status = new Setting(this.contentEl);
-    status.addButton(button => button.setButtonText("Save").setCta().onClick(async () => {
+    status.addButton(button => button.setButtonText(t("settings.providers.save")).setCta().onClick(async () => {
       button.setDisabled(true);
       const settings = this.plugin.settings;
       const previous = { ...settings, modelProviders: [...settings.modelProviders] };
@@ -156,7 +157,7 @@ class ProviderModal extends Modal {
       } catch (error) {
         Object.assign(settings, previous);
         status.setDesc(error.message);
-        new Notice(`Provider not saved: ${error.message}`, 10000);
+        new Notice(t("settings.providers.providerNotSaved", { error: error.message }), 10000);
         button.setDisabled(false);
         return;
       }
@@ -169,38 +170,40 @@ class ProviderModal extends Modal {
 }
 
 function providersTab(el, plugin, refresh) {
-  new Setting(el).setName("Model providers").setHeading()
-    .setDesc("Add reusable connections and list the chat and embedding model IDs available on each.");
-  el.createDiv({ cls: "llms-notice", text: (secureStorageAvailable(plugin.app)
-    ? "API keys are kept in Obsidian's secret storage, not in the vault."
-    : "This Obsidian version has no secret storage, so API keys are stored unencrypted in plugin data inside the vault.") +
-    " Remote endpoints receive your prompts and any retrieved vault excerpts." });
-  new Setting(el).setName("Add provider")
-    .addButton(button => button.setButtonText("Add").onClick(() => new ProviderModal(plugin.app, plugin, null, refresh).open()));
+  new Setting(el).setName(t("settings.providers.heading")).setHeading()
+    .setDesc(t("settings.providers.headingDesc"));
+  el.createDiv({ cls: "llms-notice", text: secureStorageAvailable(plugin.app)
+    ? t("settings.providers.keyStorageNoticeSecure")
+    : t("settings.providers.keyStorageNoticeInsecure") });
+  new Setting(el).setName(t("settings.providers.addProviderName"))
+    .addButton(button => button.setButtonText(t("settings.providers.addProviderButton")).onClick(() => new ProviderModal(plugin.app, plugin, null, refresh).open()));
   for (const provider of plugin.settings.modelProviders) {
     const active = MODEL_KINDS.filter(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id);
+    const providerType = provider.type === "ollama" ? t("settings.providers.apiTypeOllama") : t("settings.providers.apiTypeOpenai");
     const setting = new Setting(el).setName(provider.name)
-      .setDesc(`${provider.type === "ollama" ? "Ollama" : "OpenAI-compatible"} · ${provider.url}${active.length ? ` · Active: ${active.join(", ")}` : ""}`);
-    setting.addButton(button => button.setButtonText("Add models").onClick(async () => {
-      button.setDisabled(true).setButtonText("Loading...");
+      .setDesc(active.length
+        ? t("settings.providers.providerSummaryActive", { type: providerType, url: provider.url, kinds: active.join(", ") })
+        : t("settings.providers.providerSummary", { type: providerType, url: provider.url }));
+    setting.addButton(button => button.setButtonText(t("settings.providers.addModelsButton")).onClick(async () => {
+      button.setDisabled(true).setButtonText(t("settings.providers.loadingModels"));
       try {
         const discovered = await fetchProviderModels(provider);
         new DiscoverModelsModal(plugin.app, plugin, provider, discovered, refresh).open();
       } catch (error) {
-        new Notice(`Could not fetch models from ${provider.name}: ${error.message}`, 10000);
+        new Notice(t("settings.providers.fetchModelsFailed", { provider: provider.name, error: error.message }), 10000);
       } finally {
-        button.setDisabled(false).setButtonText("Add models");
+        button.setDisabled(false).setButtonText(t("settings.providers.addModelsButton"));
       }
     }));
-    setting.addButton(button => button.setButtonText("Edit").onClick(() => new ProviderModal(plugin.app, plugin, provider, refresh).open()));
-    setting.addButton(button => button.setButtonText("Remove").setDisabled(active.length > 0).onClick(async () => {
+    setting.addButton(button => button.setButtonText(t("settings.providers.edit")).onClick(() => new ProviderModal(plugin.app, plugin, provider, refresh).open()));
+    setting.addButton(button => button.setButtonText(t("settings.providers.remove")).setDisabled(active.length > 0).onClick(async () => {
       if (MODEL_KINDS.some(kind => plugin.settings[`${kind}Selection`]?.providerId === provider.id)) {
-        new Notice("Select another model before removing this provider.");
+        new Notice(t("settings.providers.removeActiveProvider"));
         return;
       }
       try { await saveSetting(plugin, "modelProviders", plugin.settings.modelProviders.filter(item => item.id !== provider.id)); }
       catch (error) {
-        new Notice(`Provider not removed: ${error.message}`, 10000);
+        new Notice(t("settings.providers.providerNotRemoved", { error: error.message }), 10000);
         return;
       }
       clearProviderSecret(plugin.app, provider);
@@ -211,10 +214,10 @@ function providersTab(el, plugin, refresh) {
 
 function modelSelector(el, plugin, kind) {
   const selection = plugin.settings[`${kind}Selection`];
-  const setting = new Setting(el).setName(kind === "chat" ? "Chat model" : "Embedding model")
+  const setting = new Setting(el).setName(kind === "chat" ? t("settings.providers.chatModelName") : t("settings.providers.embeddingModelName"))
     .setDesc(kind === "embedding"
-      ? "Manage models in Providers. Changing the embedding model or provider requires a separate collection and reindex."
-      : "Manage providers and model IDs in the Providers tab.");
+      ? t("settings.providers.embeddingModelDesc")
+      : t("settings.providers.chatModelDesc"));
   setting.addDropdown(dropdown => {
     for (const provider of plugin.settings.modelProviders) {
       for (const model of provider[`${kind}Models`]) {
@@ -227,7 +230,7 @@ function modelSelector(el, plugin, kind) {
       } catch (error) {
         const restored = plugin.settings[`${kind}Selection`];
         dropdown.setValue(modelChoiceValue(restored.providerId, restored.model));
-        new Notice(`Model not selected: ${error.message}`, 10000);
+        new Notice(t("settings.providers.modelNotSelected", { error: error.message }), 10000);
       }
     });
   });

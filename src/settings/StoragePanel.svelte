@@ -1,5 +1,6 @@
 <script>
   import { formatBytes } from "./format.js";
+  import { t } from "../shared/i18n.js";
 
   let { load, reset } = $props();
   let confirming = $state(false);
@@ -24,35 +25,35 @@
 </script>
 
 <div class="llms-storage">
-  <h3>Database size</h3>
-  <button onclick={refresh} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
+  <h3>{t("settings.storagePanel.heading")}</h3>
+  <button onclick={refresh} disabled={loading}>{loading ? t("settings.storagePanel.loading") : t("settings.storagePanel.refresh")}</button>
   {#if error}
     <p class="llms-error">{error}</p>
-    <button onclick={doReset}>{confirming ? "Click again to delete all indexed data" : "Reset collection"}</button>
+    <button onclick={doReset}>{confirming ? t("settings.storagePanel.confirmReset") : t("settings.storagePanel.resetCollection")}</button>
   {:else if stats}
     <table>
       <tbody>
-        <tr><th>Store</th><td>{stats.store}</td></tr>
-        <tr><th>Indexed notes</th><td>{stats.notes}</td></tr>
-        <tr><th>Chunks</th><td>{stats.chunks}</td></tr>
+        <tr><th>{t("settings.storagePanel.store")}</th><td>{stats.store}</td></tr>
+        <tr><th>{t("settings.storagePanel.indexedNotes")}</th><td>{stats.notes}</td></tr>
+        <tr><th>{t("settings.storagePanel.chunks")}</th><td>{stats.chunks}</td></tr>
         {#if stats.textBytes !== null}
-          <tr><th>Chunk text</th><td>{formatBytes(stats.textBytes)}</td></tr>
+          <tr><th>{t("settings.storagePanel.chunkText")}</th><td>{formatBytes(stats.textBytes)}</td></tr>
         {/if}
         {#if stats.fileBytes !== null}
-          <tr><th>Database file</th><td>{formatBytes(stats.fileBytes)}</td></tr>
+          <tr><th>{t("settings.storagePanel.databaseFile")}</th><td>{formatBytes(stats.fileBytes)}</td></tr>
         {:else}
-          <tr><th>Database file</th><td>Not available for this store</td></tr>
+          <tr><th>{t("settings.storagePanel.databaseFile")}</th><td>{t("settings.storagePanel.fileSizeUnavailable")}</td></tr>
         {/if}
       </tbody>
     </table>
     {#if stats.embedding}
-      <p>Embedding recorded in database: {stats.embedding.provider} · {stats.embedding.model} · {stats.embedding.dimensions} dimensions<br />{stats.embedding.url}</p>
+      <p>{t("settings.storagePanel.embeddingRecorded", { provider: stats.embedding.provider, model: stats.embedding.model, dimensions: stats.embedding.dimensions })}<br />{stats.embedding.url}</p>
       {#if !stats.embedding.matches}
-        <p class="llms-error">These differ from your current embedding settings. Reset the collection and reindex, or use a new collection name.</p>
+        <p class="llms-error">{t("settings.storagePanel.embeddingMismatch")}</p>
       {/if}
     {/if}
     {#if stats.canReset}
-      <button onclick={doReset}>{confirming ? "Click again to delete all indexed data" : "Reset collection"}</button>
+      <button onclick={doReset}>{confirming ? t("settings.storagePanel.confirmReset") : t("settings.storagePanel.resetCollection")}</button>
     {/if}
   {/if}
 </div>

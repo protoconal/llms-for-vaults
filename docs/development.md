@@ -42,6 +42,7 @@ Community plugins may not install or update their own dependencies, so the plugi
 - `src/tools/` contains the tool catalog (`tool-catalog.js`), registry, definitions and vault tool handlers; `src/policy/pii-rules.js` owns rule schemas and imports/exports, `src/policy/pii-scan.js` owns privacy matching and redaction, and `src/policy/tool-policy.js` owns tool permissions.
 - `src/retrieval/` contains indexing, jobs and vector-store adapters. The SQLite store's schema is versioned; see [SQLite schema migrations](database-migrations.md) before changing it. `src/models/` contains provider requests, limits and embeddings; the plugin shares one `CatalogCache` so the OpenRouter model catalog is fetched at most once an hour.
 - `src/settings/` owns the settings UI (including the MCP, privacy, provider and local-server panels) and defaults; `src/vault/` contains shared note search, archive-path filtering and skills.
+- `src/shared/i18n.js` and `src/locales/` hold the interface translations; see [Localization](#localization).
 - Root utility modules such as `src/constants.js`, `src/diagnostics.js`, `src/json.js`, `src/plugin-paths.js`, `src/snapshot-file.js` and `src/types.js` hold shared limits, diagnostics, JSON helpers, plugin paths, snapshot storage and JSDoc types.
 
 Tests in `test/` follow the same responsibility folders, with `test/integration/` for release integration. They share an `obsidian` mock and an in-memory vault through `test-support/` (kept outside `test/` so the test runner does not execute it).
@@ -53,6 +54,26 @@ Pull requests also run the SQLite retrieval and signed-add-on tests against the 
 Run `node --expose-gc scripts/benchmark-indexing.js` to measure indexing with synthetic notes and mock embedding providers. It compares the current indexer with a three-worker prototype for short notes and keeps existing batching for large notes. It checks indexed output and prints median time, request count, peak requests in flight, and sampled heap growth. The mock simulates serialized local inference and overlapping remote latency; it does not call real providers or measure their rate limits.
 
 To opt into the live indexing benchmark, set `LLM_EMBEDDING_URL` to your OpenAI-compatible provider's HTTPS base URL (for example `https://openrouter.ai/api/v1`), set `LLM_EMBEDDING_MODEL` to an embedding model supported by that provider, and supply `LLM_EMBEDDING_KEY` through your shell or secret manager. Then run `npm run test:benchmark:indexing:live`. This is not part of `npm test` and can incur provider charges. It sends only synthetic notes, never reads a vault, and uses smaller fixtures (78 requests for three comparisons if no batches need splitting). It checks that both paths index the same chunks with matching vector dimensions, not necessarily byte-identical vectors. Redirects are refused and the benchmark does not print the key.
+
+## Localization
+
+The interface follows Obsidian's language (Settings → General → Language). `src/shared/i18n.js` reads it once at load, because Obsidian restarts when the language changes. A language with a region falls back to its base language (`pt-BR` to `pt`) and then to English. A key missing from a translation also shows the English text.
+
+**Adding or changing text.** Write user-visible text as `t("area.key")` or `t("area.key", { name })`, then add the key and its English text to `src/locales/en.json`. Keys are dotted camelCase, for example `settings.chat.maxReplyTokensName`. They must be string literals so the checker can find them. Put whole sentences in one key with `{name}` placeholders instead of joining translated fragments. Placeholder values are inserted as given; use `formatNumber()` when a number needs locale formatting. For plurals, pass a numeric `count` and add `key_one` and `key_other` (Crowdin adds other forms such as `_few` for languages that need them). In Svelte components, import `t` and write `{t("key")}`.
+
+**What stays in English.** Do not translate setting IDs, option values, tool names and schemas, prompts and other text sent to models, log and diagnostic output, URLs or file names.
+
+**Checks.** `npm run i18n:check` (run in CI) fails when the code uses a key that `en.json` lacks, when `en.json` has an empty or unused key, when a translation has a key that `en.json` lacks, when a translation uses a placeholder the English text lacks, or when a `t()` key is not a string literal. `npm run i18n:sync` removes unused keys from `en.json` and stale keys from the translations; it never writes English text for you. In the folders listed in `eslint.config.mjs` (currently `src/settings/`), the `local/no-ui-literals` lint rule rejects literal text passed to Obsidian UI calls such as `setName`, `setDesc`, `setButtonText`, `new Notice` and `createEl({ text })`. It does not check Svelte markup. Add each folder to that list once its text is converted. The chat panels, the jobs view and `Notice` messages outside `src/settings/` are not converted yet.
+
+**Translations.** Translators work in Crowdin, not in this repository. The `crowdin` workflow uploads `en.json` when it changes on `main`. Every Monday, or when run by hand, it downloads the finished translations, runs `check-locales.js --sync` and opens or updates the `l10n/crowdin` pull request. Untranslated strings are left out of the files, so they show in English. A new `src/locales/<code>.json` file needs no registration: esbuild bundles every catalog into `main.js`. The file name must be Obsidian's language code (`crowdin.yml` maps `zh-TW` and `pt-BR`).
+
+**One-time Crowdin setup.**
+1. Create a Crowdin project with English as the source language and add the target languages.
+2. Add the project ID as the `CROWDIN_PROJECT_ID` repository variable (Settings → Secrets and variables → Actions → Variables). Until it is set, the workflow is skipped.
+3. Add a Crowdin personal access token with project access as the `CROWDIN_PERSONAL_TOKEN` repository secret.
+4. Under Settings → Actions → General, allow GitHub Actions to create pull requests.
+
+Pull requests opened by the workflow's `GITHUB_TOKEN` do not start the `test` workflow; close and reopen the pull request to run it.
 
 ## Trusted Obsidian subplugin tools
 

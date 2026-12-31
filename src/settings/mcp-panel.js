@@ -5,6 +5,9 @@ const { validateToolSettings } = require("../mcp/chat-tools");
 const { compileMcpInputSchema } = require("../mcp/schema");
 const { saveSetting } = require("./save-setting");
 const { addPolicyOptions } = require("./controls");
+const { t } = require("../shared/i18n");
+
+const EXAMPLE_SERVER_URL = "http://127.0.0.1:3000/mcp";
 
 class McpServerModal extends Modal {
   constructor(app, server, onSave) {
@@ -16,24 +19,24 @@ class McpServerModal extends Modal {
   }
   onOpen() {
     this.modalEl.addClass("llms-mcp-modal");
-    this.titleEl.setText(this.server ? "Edit MCP server" : "Add MCP server");
-    const name = new Setting(this.contentEl).setName("Name")
+    this.titleEl.setText(this.server ? t("settings.mcp.editServerTitle") : t("settings.mcp.addServerTitle"));
+    const name = new Setting(this.contentEl).setName(t("settings.mcp.serverNameName"))
       .addText(text => text.setValue(this.name).onChange(value => { this.name = value; }));
     name.settingEl.addClass("llms-mcp-field");
-    const address = new Setting(this.contentEl).setName("Streamable HTTP URL")
-      .setDesc("HTTPS is required except for loopback. URLs cannot contain credentials or query strings.")
-      .addText(text => text.setPlaceholder("http://127.0.0.1:3000/mcp").setValue(this.url)
+    const address = new Setting(this.contentEl).setName(t("settings.mcp.serverUrlName"))
+      .setDesc(t("settings.mcp.serverUrlDesc"))
+      .addText(text => text.setPlaceholder(EXAMPLE_SERVER_URL).setValue(this.url)
         .onChange(value => { this.url = value; }));
     address.settingEl.addClass("llms-mcp-field");
-    const status = new Setting(this.contentEl).setName("Save server");
-    status.addButton(button => button.setButtonText("Save").setCta().onClick(async () => {
+    const status = new Setting(this.contentEl).setName(t("settings.mcp.saveServerName"));
+    status.addButton(button => button.setButtonText(t("settings.mcp.save")).setCta().onClick(async () => {
       button.setDisabled(true);
       try {
         await this.onSave(validateServer(this.name, this.url));
         this.close();
       } catch (error) {
         status.setDesc(error.message);
-        new Notice(`MCP server not saved: ${error.message}`, 10000);
+        new Notice(t("settings.mcp.serverNotSaved", { error: error.message }), 10000);
       } finally { button.setDisabled(false); }
     }));
   }
@@ -42,8 +45,8 @@ class McpServerModal extends Modal {
 
 function mcpClientPanel(el, plugin, { app, redraw }) {
   const servers = plugin.settings.mcpServers;
-  new Setting(el).setName("MCP client").setHeading();
-    el.createDiv({ cls: "llms-notice", text: "Connect to Streamable HTTP servers and enable individual tools for chat. External tools default to Ask, independently of the chat-session bypass. Trusted Obsidian subplugin tools are managed in Policy settings. OAuth is not yet available." });
+  new Setting(el).setName(t("settings.mcp.heading")).setHeading();
+    el.createDiv({ cls: "llms-notice", text: t("settings.mcp.notice") });
     const invalid = server => {
       if (!server || typeof server.id !== "string" || !/^mcp-[0-9a-f-]{36}$/.test(server.id)) return true;
       try { validateServer(server.name, server.url); validateToolSettings(server); return false; }
@@ -51,14 +54,14 @@ function mcpClientPanel(el, plugin, { app, redraw }) {
     };
     if (!Array.isArray(servers) || servers.some(invalid) ||
         new Set(servers.map(server => server.id)).size !== servers.length) {
-      el.createDiv({ cls: "llms-error", text: "Stored MCP server settings are invalid. No connections were started; repair the plugin data before editing them." });
+      el.createDiv({ cls: "llms-error", text: t("settings.mcp.invalidSettings") });
       return;
     }
     const save = async (server, changes) => {
       if (server && server.url !== changes.url) await plugin.mcpConnections.disconnect(server.id);
       const previous = plugin.settings.mcpServers;
       const current = server && previous.find(item => item.id === server.id);
-      if (server && !current) throw new Error("MCP server no longer exists.");
+      if (server && !current) throw new Error(t("settings.mcp.serverMissing"));
       const entry = { ...(current || {}), id: server?.id || `mcp-${randomUUID()}`, ...changes,
         ...(current && current.url !== changes.url && { toolSettings: [] }) };
       const next = server
@@ -67,15 +70,15 @@ function mcpClientPanel(el, plugin, { app, redraw }) {
       await saveSetting(plugin, "mcpServers", next);
       redraw();
     };
-    new Setting(el).setName("Servers").setDesc("Connections are manual and do not start when Obsidian opens.")
-      .addButton(button => button.setButtonText("Add server").onClick(() =>
+    new Setting(el).setName(t("settings.mcp.serversName")).setDesc(t("settings.mcp.serversDesc"))
+      .addButton(button => button.setButtonText(t("settings.mcp.addServer")).onClick(() =>
         new McpServerModal(app, null, changes => save(null, changes)).open()));
-    if (!servers.length) el.createDiv({ cls: "llms-notice", text: "No MCP servers configured." });
+    if (!servers.length) el.createDiv({ cls: "llms-notice", text: t("settings.mcp.noServers") });
     const renderers = new Map();
     const updateTool = async (id, name, changes) => {
       const previous = plugin.settings.mcpServers;
       const server = previous.find(item => item.id === id);
-      if (!server) throw new Error("MCP server no longer exists.");
+      if (!server) throw new Error(t("settings.mcp.serverMissing"));
       const entries = validateToolSettings(server);
       const existing = entries.find(item => item.name === name);
       const entry = { name, enabled: false, policy: "ask", ...existing, ...changes };
@@ -102,30 +105,30 @@ function mcpClientPanel(el, plugin, { app, redraw }) {
             } else await plugin.mcpConnections.disconnect(server.id);
           } catch (error) {
             if (error.message !== "MCP connection was closed.") {
-              new Notice(`MCP connection failed: ${error.message}`, 10000);
+              new Notice(t("settings.mcp.connectionFailed", { error: error.message }), 10000);
             }
           }
         });
       });
       heading.addButton(button => {
-        refreshButton = button.setButtonText("Refresh tools");
+        refreshButton = button.setButtonText(t("settings.mcp.refreshTools"));
         button.onClick(async () => {
           try { await plugin.mcpConnections.refresh(server.id); }
-          catch (error) { new Notice(`MCP discovery failed: ${error.message}`, 10000); }
+          catch (error) { new Notice(t("settings.mcp.discoveryFailed", { error: error.message }), 10000); }
         });
       });
-      heading.addButton(button => button.setButtonText("Edit").onClick(() =>
+      heading.addButton(button => button.setButtonText(t("settings.mcp.edit")).onClick(() =>
         new McpServerModal(app, server, changes => save(server, changes)).open()));
-      heading.addButton(button => button.setButtonText("Remove").setWarning().onClick(async () => {
+      heading.addButton(button => button.setButtonText(t("settings.mcp.remove")).setWarning().onClick(async () => {
         try {
           await plugin.mcpConnections.disconnect(server.id);
           await saveSetting(plugin, "mcpServers", plugin.settings.mcpServers.filter(item => item.id !== server.id));
           redraw();
-        } catch (error) { new Notice(`MCP server not removed: ${error.message}`, 10000); }
+        } catch (error) { new Notice(t("settings.mcp.serverNotRemoved", { error: error.message }), 10000); }
       }));
       let tokenInput;
-      new Setting(card).setName("Bearer token (optional)")
-        .setDesc("Kept in memory and cleared from this field on connect or when leaving the tab; not saved.")
+      new Setting(card).setName(t("settings.mcp.bearerTokenName"))
+        .setDesc(t("settings.mcp.bearerTokenDesc"))
         .addText(text => {
           tokenInput = text;
           text.inputEl.type = "password";
@@ -135,53 +138,54 @@ function mcpClientPanel(el, plugin, { app, redraw }) {
       const list = card.createDiv({ cls: "llms-mcp-tools" });
       const render = () => {
         const state = plugin.mcpConnections.state(server.id);
-        connectButton.setButtonText(state.status === "disconnected" ? "Connect" :
-          state.status === "disconnecting" ? "Disconnecting..." : "Disconnect");
+        connectButton.setButtonText(state.status === "disconnected" ? t("settings.mcp.connect") :
+          state.status === "disconnecting" ? t("settings.mcp.disconnecting") : t("settings.mcp.disconnect"));
         connectButton.setDisabled(state.status === "disconnecting");
         refreshButton.setDisabled(!["connected", "stale"].includes(state.status));
         const labels = {
-          disconnected: "Disconnected", connecting: "Connecting...", disconnecting: "Disconnecting...", refreshing: "Discovering tools...",
-          connected: `Connected: ${state.tools.length} tool(s)`, stale: "Tool list changed; refresh to inspect.",
-          error: `Connection error: ${state.error}. Disconnect before retrying.`
+          disconnected: t("settings.mcp.statusDisconnected"), connecting: t("settings.mcp.statusConnecting"),
+          disconnecting: t("settings.mcp.disconnecting"), refreshing: t("settings.mcp.statusRefreshing"),
+          connected: t("settings.mcp.statusConnected", { tools: state.tools.length }), stale: t("settings.mcp.statusStale"),
+          error: t("settings.mcp.statusError", { error: state.error })
         };
         status.setText(labels[state.status]);
         status.toggleClass("is-error", state.status === "error");
         list.empty();
         if (state.status === "connected") {
-          if (!state.tools.length) list.createEl("p", { text: "The server exposes no tools." });
+          if (!state.tools.length) list.createEl("p", { text: t("settings.mcp.noTools") });
           const current = plugin.settings.mcpServers.find(entry => entry.id === server.id);
           if (!current) return;
           const configured = validateToolSettings(current);
           const discovered = new Set(state.tools.map(tool => tool.name));
           for (const entry of configured.filter(item => item.enabled && !discovered.has(item.name))) {
-            list.createDiv({ cls: "llms-error", text: `Enabled tool "${entry.name}" is no longer advertised by this server.` });
+            list.createDiv({ cls: "llms-error", text: t("settings.mcp.toolNoLongerAdvertised", { tool: entry.name }) });
           }
           for (const tool of state.tools) {
             const item = list.createDiv({ cls: "llms-mcp-tool" });
             const selection = configured.find(entry => entry.name === tool.name);
             let unsupported = "";
             try {
-              if (!tool.name || tool.name.length > 128) throw new Error("Unsupported tool name.");
-              if (tool.execution?.taskSupport === "required") throw new Error("Task-based execution is not supported.");
+              if (!tool.name || tool.name.length > 128) throw new Error(t("settings.mcp.unsupportedToolName"));
+              if (tool.execution?.taskSupport === "required") throw new Error(t("settings.mcp.taskExecutionUnsupported"));
               compileMcpInputSchema(tool.inputSchema);
             } catch (error) { unsupported = error.message; }
-            const description = unsupported || (tool.description ? tool.description.slice(0, 500) : "No description provided.");
+            const description = unsupported || (tool.description ? tool.description.slice(0, 500) : t("settings.mcp.noDescription"));
             const row = new Setting(item).setName(tool.name.slice(0, 128)).setDesc(description);
-            row.controlEl.createSpan({ cls: "llms-mcp-control-label", text: "Chat" });
+            row.controlEl.createSpan({ cls: "llms-mcp-control-label", text: t("settings.mcp.chatToggleLabel") });
             row.addToggle(toggle => toggle.setValue(selection?.enabled === true)
               .setDisabled(!!unsupported && !selection?.enabled).onChange(async enabled => {
                 try { await updateTool(server.id, tool.name, { enabled }); }
-                catch (error) { toggle.setValue(!enabled); new Notice(`MCP tool setting not saved: ${error.message}`); }
+                catch (error) { toggle.setValue(!enabled); new Notice(t("settings.mcp.toolSettingNotSaved", { error: error.message })); }
               }));
-            row.controlEl.createSpan({ cls: "llms-mcp-control-label", text: "Policy" });
+            row.controlEl.createSpan({ cls: "llms-mcp-control-label", text: t("settings.mcp.policyLabel") });
             row.addDropdown(dropdown => addPolicyOptions(dropdown)
               .setValue(selection?.policy || "ask").setDisabled(!selection?.enabled)
               .onChange(async policy => {
                 try { await updateTool(server.id, tool.name, { policy }); }
-                catch (error) { dropdown.setValue(selection?.policy || "ask"); new Notice(`MCP policy not saved: ${error.message}`); }
+                catch (error) { dropdown.setValue(selection?.policy || "ask"); new Notice(t("settings.mcp.policyNotSaved", { error: error.message })); }
               }));
-            row.controlEl.querySelector(".checkbox-container")?.setAttribute("aria-label", `Enable ${tool.name} for chat`);
-            row.controlEl.querySelector("select")?.setAttribute("aria-label", `Policy for ${tool.name}`);
+            row.controlEl.querySelector(".checkbox-container")?.setAttribute("aria-label", t("settings.mcp.enableToolAriaLabel", { tool: tool.name }));
+            row.controlEl.querySelector("select")?.setAttribute("aria-label", t("settings.mcp.policyAriaLabel", { tool: tool.name }));
           }
         }
       };
