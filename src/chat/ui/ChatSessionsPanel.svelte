@@ -52,9 +52,9 @@
 </script>
 
 <div class="sessions-pane">
-  <header class="pane-header">
+  <header class="llms-panel-head pane-header">
     <div>
-      <div class="eyebrow">YOUR WORKSPACE</div>
+      <div class="llms-panel-eyebrow">YOUR WORKSPACE</div>
       <h2>Chat sessions</h2>
       <p>Pick up a conversation or start something new.</p>
     </div>
@@ -121,10 +121,9 @@
 
 <style>
   .sessions-pane { height: 100%; overflow-y: auto; padding: 8px 2px 20px; }
-  .pane-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 4px 2px 20px; }
-  .eyebrow, .list-heading { color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); font-weight: var(--font-semibold); letter-spacing: .08em; }
-  h2 { margin: 4px 0; font-size: var(--llms-font-large, var(--font-ui-large)); }
-  .pane-header p, .footnote { margin: 0; color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small)); }
+  .pane-header { padding-bottom: 20px; }
+  .list-heading { color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); font-weight: var(--font-semibold); letter-spacing: .08em; }
+  .footnote { margin: 0; color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small)); }
   .new-chat { height: auto; padding: 7px 10px; background: var(--llms-accent-fill); color: var(--text-on-accent); }
   .list-heading { display: flex; justify-content: space-between; padding: 0 3px 8px; }
   .session-list { display: flex; flex-direction: column; gap: 8px; }

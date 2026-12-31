@@ -152,9 +152,9 @@
 </script>
 
 <div class="skills-pane">
-  <header class="pane-header">
+  <header class="llms-panel-head pane-header">
     <div>
-      <div class="eyebrow">YOUR WORKSPACE</div>
+      <div class="llms-panel-eyebrow">YOUR WORKSPACE</div>
       <h2>Skills</h2>
       <p>Reusable instructions paired with a default context mode.</p>
     </div>
@@ -319,25 +319,8 @@ Write your reusable instructions here.</pre>
     padding-bottom: 12px;
   }
   .pane-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
     gap: 8px;
-  }
-  .eyebrow {
-    color: var(--text-muted);
-    font-size: var(--llms-font-smaller, var(--font-ui-smaller));
-    letter-spacing: 0.06em;
-  }
-  h2 {
-    margin: 2px 0;
-    font-size: var(--llms-font-large, var(--font-ui-large));
-  }
-  .pane-header p {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: var(--llms-font-small, var(--font-ui-small));
+    padding: 0;
   }
   .header-actions {
     display: flex;

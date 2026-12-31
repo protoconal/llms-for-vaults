@@ -795,7 +795,7 @@
     font-size: var(--llms-font-smaller, var(--font-ui-smaller)); line-height: 1.4; overflow-wrap: anywhere; }
   .stat-tooltip strong { color: var(--text-normal); }
   .stat:hover .stat-tooltip, .stat:focus-within .stat-tooltip { display: flex; }
-  .usage-tracker:has(.stat:hover) .stat:not(:hover) .stat-tooltip { display: none; }
+  .usage-tracker:hover .stat:not(:hover) .stat-tooltip { display: none; }
   .chips { display: flex; flex: 1 1 auto; flex-wrap: wrap; gap: 6px; align-items: center; }
   .segmented { display: inline-flex; background: var(--background-secondary); border-radius: 8px; padding: 2px; }
   .segmented button { display: inline-flex; align-items: center; gap: 4px; background: transparent; box-shadow: none; border: none; height: auto; padding: 3px 9px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); color: var(--text-muted); border-radius: 6px; cursor: pointer; white-space: nowrap; }

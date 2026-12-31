@@ -48,7 +48,7 @@ function buildFixture() {
   fs.mkdirSync(assets);
   fs.copyFileSync(path.join(build, "main.js"), path.join(assets, "main.js"));
   fs.copyFileSync(path.join(root, "manifest.json"), path.join(assets, "manifest.json"));
-  fs.copyFileSync(path.join(root, "styles.css"), path.join(assets, "styles.css"));
+  fs.copyFileSync(path.join(build, "styles.css"), path.join(assets, "styles.css"));
   return { assets, payload, key };
 }
 

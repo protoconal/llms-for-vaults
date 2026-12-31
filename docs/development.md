@@ -77,6 +77,7 @@ Pull requests opened by the workflow's `GITHUB_TOKEN` do not start the `test` wo
 
 ## UI and UX conventions
 
+- **Stylesheet build:** Edit [src/styles/base.css](../src/styles/base.css) (and component `<style>` blocks in `.svelte` files). `npm run build` combines `src/styles/base.css` with Svelte's scoped component CSS (`css: "external"`) into the single shipped `styles.css`.
 - **Textarea settings stack vertically:** Obsidian's `.setting-item` places labels and controls side by side in a flex row, which causes wide or resized `<textarea>` controls to crush their labels. Add the `llms-textarea-setting` class on the `Setting`'s `settingEl` (avoiding `:has()`, which Obsidian's community review forbids) so the setting stacks vertically (`flex-direction: column`) and the textarea takes `width: 100%; max-height: 80vh; resize: vertical;` (see `styles.css`).
 - **Panel text scaling:** Side panels (`ChatView`, `ChatSessionsView`, `SkillsView`, `JobsView`) set `--llms-panel-text-scale` from `settings.panelTextSize` and share the `--llms-font-smaller`, `--llms-font-small`, `--llms-font-medium`, and `--llms-font-large` CSS tokens defined in `styles.css`. Use those tokens (not raw `px` values or unscaled `--font-ui-*` variables) in panel components so every element scales consistently with the user's panel text size.
 
