@@ -123,7 +123,7 @@
         {#if summary.notes.length}
           <div class="note-list">
             {#each summary.notes as note (note.path)}
-              <div class="note-card" class:selected={configureOpen && note.path === activeSelection}>
+              <div class={["note-card", { selected: configureOpen && note.path === activeSelection }]}>
                 <div class="note-card-header">
                   <button
                     type="button"
@@ -195,8 +195,8 @@
                 {/if}
                 <div class="rule-list">
                   {#each summary.availableRules || [] as rule (rule.id)}
-                    {@const currentAction = selectedRuleMap.get(rule.id) || ""}
-                    <div class="rule-row" data-rule-id={rule.id} class:overridden={!!currentAction} class:blinking={blinkingRuleId === rule.id}>
+                    {const currentAction = $derived(selectedRuleMap.get(rule.id) || "")}
+                    <div class={["rule-row", { overridden: !!currentAction, blinking: blinkingRuleId === rule.id }]} data-rule-id={rule.id}>
                       <div class="rule-info">
                         <strong class="rule-name">{rule.name}</strong>
                         <span class="rule-sep muted">-</span>
@@ -218,7 +218,7 @@
                     </div>
                   {/each}
                   {#each extraSelectedRules as rule (rule.ruleId)}
-                    <div class="rule-row overridden" data-rule-id={rule.ruleId} class:blinking={blinkingRuleId === rule.ruleId}>
+                    <div class={["rule-row", "overridden", { blinking: blinkingRuleId === rule.ruleId }]} data-rule-id={rule.ruleId}>
                       <div class="rule-info">
                         <strong class="rule-name">{rule.ruleName}</strong>
                         <span class="pill {actionClass(rule.action)}">{actionLabel(rule.action)}</span>

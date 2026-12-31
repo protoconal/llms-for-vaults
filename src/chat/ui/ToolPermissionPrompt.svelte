@@ -28,12 +28,12 @@
   {/if}
   <div class="decision-row">
     {#if !permission.external}
-      <div class="scope-segment" class:session={permissionScope === "session"} role="radiogroup" aria-label="Tool decision scope">
+      <div class={["scope-segment", { session: permissionScope === "session" }]} role="radiogroup" aria-label="Tool decision scope">
         <span class="scope-thumb" aria-hidden="true"></span>
         <input type="radio" id="{idPrefix}-scope-once" name="tool-scope-{idPrefix}" value="once" bind:group={permissionScope} />
-        <label for="{idPrefix}-scope-once" class:active={permissionScope === "once"}>Call</label>
+        <label for="{idPrefix}-scope-once" class={{ active: permissionScope === "once" }}>Call</label>
         <input type="radio" id="{idPrefix}-scope-session" name="tool-scope-{idPrefix}" value="session" bind:group={permissionScope} />
-        <label for="{idPrefix}-scope-session" class:active={permissionScope === "session"}>Session</label>
+        <label for="{idPrefix}-scope-session" class={{ active: permissionScope === "session" }}>Session</label>
       </div>
     {/if}
     <div class="decision-buttons">

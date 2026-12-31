@@ -27,6 +27,15 @@ class Setting {
     callback(this.toggle);
     return this;
   }
+  addDropdown(callback) {
+    this.dropdown = {
+      addOption() { return this; },
+      setValue(value) { this.value = value; return this; },
+      onChange(handler) { this.change = handler; return this; }
+    };
+    callback(this.dropdown);
+    return this;
+  }
   addText(callback) {
     this.addTextArea(callback);
     this.input = this.textArea;

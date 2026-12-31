@@ -1,10 +1,9 @@
 <script>
   import { MarkdownRenderer, setIcon } from "obsidian";
 
-  function icon(node, name) {
+  const icon = name => node => {
     setIcon(node, name);
-    return { update(next) { setIcon(node, next); } };
-  }
+  };
   import { tick } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
@@ -285,18 +284,16 @@
   // Assistant replies are Markdown; render them with Obsidian so links, code and lists match the vault theme.
   // Remote media in a reply stays a placeholder until the user reviews and approves loading it (see remote-media.js).
   const mediaGate = $derived(remoteMediaGate(session.plugin, session, app));
-  function markdown(node, text) {
-    let generation = 0;
-    const render = value => {
-      const current = ++generation;
-      if (!MarkdownRenderer || !MarkdownRenderer.render) { node.textContent = value; return; }
-      renderGatedMarkdown(node, value, (source, staging) => {
-        if (current !== generation) return Promise.resolve();
+  function markdown(text) {
+    return node => {
+      let active = true;
+      if (!MarkdownRenderer || !MarkdownRenderer.render) { node.textContent = text; return; }
+      renderGatedMarkdown(node, text, (source, staging) => {
+        if (!active) return Promise.resolve();
         return MarkdownRenderer.render(app, source, staging, "", owner);
-      }, { ...mediaGate, isCurrent: () => current === generation }).catch(() => { if (current === generation) node.textContent = value; });
+      }, { ...mediaGate, isCurrent: () => active }).catch(() => { if (active) node.textContent = text; });
+      return () => { active = false; };
     };
-    render(text);
-    return { update: render };
   }
   async function copy(text, index) {
     try { await navigator.clipboard.writeText(text); copied = index; setTimeout(() => { if (copied === index) copied = -1; }, 1200); }
@@ -371,7 +368,7 @@
 <div class="chat" style:--llms-panel-text-scale={panelTextSize / 100}>
   <header>
     <div class="title">
-      <span class="dot" class:busy={state.busy} aria-hidden="true"></span>
+      <span class={["dot", { busy: state.busy }]} aria-hidden="true"></span>
       {#if onOpenSessions}
         <button class="sessions-launcher" title="Open chat sessions" aria-label="Current chat: {title}. Open chat sessions ({sessionCount})" onclick={onOpenSessions}>
           <strong class="chat-name">{title}</strong>
@@ -438,7 +435,7 @@
     <div class="transcript" bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
       <div class="empty">
-        <div class="empty-icon" aria-hidden="true" use:icon={"message-circle"}></div>
+        <div class="empty-icon" aria-hidden="true" {@attach icon("message-circle")}></div>
         <p><strong>Ask about your vault</strong></p>
         <p class="muted">Answers use the context source selected below. Press Enter to send, Shift+Enter for a new line.</p>
       </div>
@@ -446,7 +443,7 @@
     {#each state.transcript as message, i (i)}
       {#if isToolCallNotice(message)}
         {#if toolActivityMode !== "hidden"}
-          {@const tool = toolNoticeDetails(message.content)}
+          {const tool = $derived(toolNoticeDetails(message.content))}
           <details class="tool-activity" open={toolActivityMode === "visible"}>
             <summary>
               {#if tool.argument}<span class="tool-argument" title={tool.argument}>{compactToolArgument(tool.argument)}</span>{/if}
@@ -474,7 +471,7 @@
       <div class="row {cssRole(message.role)}">
         <div class="bubble {cssRole(message.role)}">
           {#if message.role === "assistant"}
-            <div class="md" use:markdown={message.content}></div>
+            <div class="md" {@attach markdown(message.content)}></div>
           {:else}
             <div class="plain">{message.content}</div>
           {/if}
@@ -497,7 +494,7 @@
             <SentRequests requests={message.sentRequests} />
           {/if}
           {#if message.priorityTrace}
-            {@const pt = message.priorityTrace}
+            {const pt = $derived(message.priorityTrace)}
             <details class="sent-payload">
               <summary>Pins &amp; priorities ({new Set([...pt.pinnedPaths, ...pt.priorityPaths, ...pt.chatNotes.map(n => n.path)]).size})</summary>
               <div class="sent-message-body priority-trace-body">
@@ -568,7 +565,7 @@
     {/key}
   {/if}
   {#if state.queue.length}
-    <section class="queue" class:collapsed={queueCollapsed} aria-label="Chat queue">
+    <section class={["queue", { collapsed: queueCollapsed }]} aria-label="Chat queue">
       <button type="button" class="queue-toggle" aria-expanded={!queueCollapsed} onclick={() => queueCollapsed = !queueCollapsed}>
         <span class="queue-caret" aria-hidden="true">{queueCollapsed ? "▸" : "▾"}</span>
         <strong>Message queue</strong>
@@ -650,8 +647,7 @@
               type="button"
               role="option"
               aria-selected={idx === slashIndex}
-              class="slash-option"
-              class:selected={idx === slashIndex}
+              class={["slash-option", { selected: idx === slashIndex }]}
               onmousedown={e => e.preventDefault()}
               onclick={() => applySlashSkill(skill, true)}
             >
@@ -681,24 +677,24 @@
       {#if messagePriorities.length || state.notePriorities.length}
         <div class="priority-chips" aria-label="Prioritized and pinned notes">
           {#each state.notePriorities as item (`chat:${item.path}`)}
-            <span class="priority-chip chat" class:pin={item.mode === "pin"} class:unindexed={unindexedSet.has(item.path)}>
+            <span class={["priority-chip", "chat", { pin: item.mode === "pin", unindexed: unindexedSet.has(item.path) }]}>
               <button type="button" class="priority-chip-edit"
                 title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} chat note: {item.path}{unindexedSet.has(item.path) ? ' (not indexed)' : ''}"
                 onclick={() => editPriorityChip(item, "chat")}>
                 <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
-                <span class="priority-path" class:long={item.path.length > 10}><span class="priority-path-text">{item.path}</span></span>
+                <span class={["priority-path", { long: item.path.length > 10 }]}><span class="priority-path-text">{item.path}</span></span>
                 <span class="priority-scope">chat</span>
               </button>
               <button type="button" class="priority-remove" aria-label="Remove chat priority for {item.path}" onclick={() => session.setNotePriority(item.path, "normal")}>×</button>
             </span>
           {/each}
           {#each messagePriorities as item (`msg:${item.path}`)}
-            <span class="priority-chip" class:pin={item.mode === "pin"} class:unindexed={unindexedSet.has(item.path)}>
+            <span class={["priority-chip", { pin: item.mode === "pin", unindexed: unindexedSet.has(item.path) }]}>
               <button type="button" class="priority-chip-edit"
                 title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} message note: {item.path}{unindexedSet.has(item.path) ? ' (not indexed)' : ''}"
                 onclick={() => editPriorityChip(item, "message")}>
                 <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
-                <span class="priority-path" class:long={item.path.length > 10}><span class="priority-path-text">{item.path}</span></span>
+                <span class={["priority-path", { long: item.path.length > 10 }]}><span class="priority-path-text">{item.path}</span></span>
               </button>
               <button type="button" class="priority-remove" aria-label="Remove message priority for {item.path}" onclick={() => removeMessagePriority(item.path)}>×</button>
             </span>
@@ -760,7 +756,7 @@
         <div class="chips">
           <div class="segmented" role="group" aria-label="Chat context">
             {#each contexts as [value, label]}
-              <button aria-label={label} title={label} aria-pressed={enabled(value)} class:active={enabled(value)}
+              <button aria-label={label} title={label} aria-pressed={enabled(value)} class={{ active: enabled(value) }}
                 onclick={() => session.toggleContext(value)}>
                 {#if value === "active"}
                   <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -777,14 +773,14 @@
               </button>
             {/each}
           </div>
-          <button type="button" class="priority-toggle" class:active={priorityPickerOpen || totalPriorityCount > 0} aria-expanded={priorityPickerOpen}
+          <button type="button" class={["priority-toggle", { active: priorityPickerOpen || totalPriorityCount > 0 }]} aria-expanded={priorityPickerOpen}
             aria-label="Prioritize or pin notes"
             title="Prioritize or pin notes for adjusted embeddings search"
             onclick={() => priorityPickerOpen = !priorityPickerOpen}>
-            <span class="priority-icon" aria-hidden="true" use:icon={"pin"}></span>{#if totalPriorityCount}<span class="priority-count">{totalPriorityCount}</span>{/if}
+            <span class="priority-icon" aria-hidden="true" {@attach icon("pin")}></span>{#if totalPriorityCount}<span class="priority-count">{totalPriorityCount}</span>{/if}
           </button>
           {#if state.skillId}
-            {@const activeSkill = state.skills.find(item => item.id === state.skillId)}
+            {const activeSkill = $derived(state.skills.find(item => item.id === state.skillId))}
             {#if activeSkill}
               <button class="active-skill" title="Clear selected skill" onclick={() => session.setSkill("")}>
                 /{skillCommand(activeSkill)} ✕

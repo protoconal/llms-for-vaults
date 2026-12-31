@@ -72,15 +72,15 @@
     {#if error}<div class="error" role="alert">{error}</div>{/if}
     <div class="session-list" aria-label="Chat sessions">
       {#each state.items as item (item.id)}
-        {@const session = state.sessions.find(entry => entry.id === item.id)}
-        <section class="session-card" class:current={item.id === state.currentId} aria-label={item.name}>
+        {const session = $derived(state.sessions.find(entry => entry.id === item.id))}
+        <section class={["session-card", { current: item.id === state.currentId }]} aria-label={item.name}>
           <button class="session-select" disabled={working} aria-current={item.id === state.currentId ? "true" : undefined}
             onclick={() => act(async () => { await manager.switchTo(item.id); await openChat(); })}>
             <span class="session-icon" aria-hidden="true">✦</span>
             <span class="session-details">
               <strong>{item.name}</strong>
-              <span class="session-status" class:problem={!!session?.storageError}>
-                <span class="status-dot" class:busy={!!session?.busy}></span>{status(session)}
+              <span class={["session-status", { problem: !!session?.storageError }]}>
+                <span class={["status-dot", { busy: !!session?.busy }]}></span>{status(session)}
                 {#if item.id === state.currentId}<span class="current-label">Current</span>{/if}
               </span>
             </span>

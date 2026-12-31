@@ -2,10 +2,9 @@
   import { setIcon } from "obsidian";
   import Drawer from "./Drawer.svelte";
 
-  function icon(node, name) {
+  const icon = name => node => {
     setIcon(node, name);
-    return { update(next) { setIcon(node, next); } };
-  }
+  };
   let {
     summary,
     open = $bindable(false),
@@ -41,7 +40,7 @@
     {#if counts.ask}<span class="pill ask" title="Ask {counts.ask}"><span class="pill-label">Ask{" "}</span><span class="pill-icon" aria-hidden="true">? </span>{counts.ask}</span>{/if}
     {#if counts.deny}<span class="pill deny" title="Deny {counts.deny}"><span class="pill-label">Deny{" "}</span><span class="pill-icon" aria-hidden="true">× </span>{counts.deny}</span>{/if}
     {#if summary?.bypassAskPolicies}<span class="pill warn" title="Ask bypassed"><span class="pill-label">Ask bypassed</span><span class="pill-icon" aria-hidden="true">!</span></span>{/if}
-    {#if summary?.overrideCount}<span class="pill override" title="{summary.overrideCount} session overrides"><span class="pill-icon" aria-hidden="true" use:icon={"settings"}></span>{summary.overrideCount}<span class="pill-label">{" "}override{summary.overrideCount === 1 ? "" : "s"}</span></span>{/if}
+    {#if summary?.overrideCount}<span class="pill override" title="{summary.overrideCount} session overrides"><span class="pill-icon" aria-hidden="true" {@attach icon("settings")}></span>{summary.overrideCount}<span class="pill-label">{" "}override{summary.overrideCount === 1 ? "" : "s"}</span></span>{/if}
   {/snippet}
   {#snippet openPills()}
     {#if counts.allow}<span class="pill allow" title="Allow {counts.allow}"><span class="pill-label">Allow{" "}</span><span class="pill-icon" aria-hidden="true">✓ </span>{counts.allow}</span>{/if}
@@ -61,8 +60,7 @@
           </div>
           <button
             type="button"
-            class="guard-toggle"
-            class:bypassed={summary.bypassAskPolicies}
+            class={["guard-toggle", { bypassed: summary.bypassAskPolicies }]}
             aria-pressed={summary.bypassAskPolicies}
             title="Automatically approve Ask decisions for this chat (Deny and personal-information checks still apply)"
             onclick={onToggleAskBypass}
@@ -88,11 +86,11 @@
       </div>
       <div class="tool-list">
         {#each summary.builtinTools as tool (tool.name)}
-          <div class="tool-row" class:overridden={tool.sessionPolicy !== null}>
+          <div class={["tool-row", { overridden: tool.sessionPolicy !== null }]}>
             <div class="tool-info">
               <div class="tool-title-line">
                 <code class="tool-name">{tool.name}</code>
-                <span class="pill {tool.effectiveAction}" class:bypassed={tool.bypassed}>
+                <span class={["pill", tool.effectiveAction, { bypassed: tool.bypassed }]}>
                   {effectiveLabel(tool)}
                 </span>
               </div>

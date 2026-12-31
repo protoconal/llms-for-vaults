@@ -242,8 +242,7 @@ Write your reusable instructions here.</pre>
         type="button"
         role="tab"
         aria-selected={filter === key}
-        class="filter-tab"
-        class:active={filter === key}
+        class={["filter-tab", { active: filter === key }]}
         onclick={() => { filter = key; }}
       >
         {label} <span class="count">{counts[key]}</span>
@@ -260,7 +259,7 @@ Write your reusable instructions here.</pre>
   {:else}
     <div class="skill-list" aria-label="Registered skills">
       {#each filteredSkills as skill (skill.id)}
-        {@const skillSource = skill.source || (skill.custom ? "vault" : "builtin")}
+        {const skillSource = $derived(skill.source || (skill.custom ? "vault" : "builtin"))}
         <section class="skill-card" aria-label={skill.name}>
           <div class="skill-head">
             <div class="skill-title">

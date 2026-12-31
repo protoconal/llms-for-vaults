@@ -86,14 +86,12 @@
   {#if noteMenuOpen}
     <div id="{listId}" class="note-menu" role="listbox" aria-label="Vault notes">
       {#each visibleNotes as path, idx (path)}
-        {@const savedCount = savedNotes.find(n => n.path === path)?.rules.length || 0}
+        {const savedCount = $derived(savedNotes.find(n => n.path === path)?.rules.length || 0)}
         <button
           type="button"
           role="option"
           aria-selected={path === selected}
-          class="note-option"
-          class:highlighted={idx === noteHighlight}
-          class:current={path === selected}
+          class={["note-option", { highlighted: idx === noteHighlight, current: path === selected }]}
           onmousedown={e => e.preventDefault()}
           onclick={() => selectNote(path)}
         >
