@@ -52,7 +52,8 @@ function activeNoteContextMessage(result, sources = null, captured = false) {
 }
 
 function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPermission, contextMessage, signal,
-  includeSourceMetadata = false, includeBinaryFiles = false, textSearch = undefined }) {
+  includeSourceMetadata = false, includeBinaryFiles = false, textSearch = undefined,
+  inspectFile = null, prioritizeEmbedding = null }) {
   if (!requestToolPermission) return {};
   return {
     ...(knowledge && { searchVault: async query => {
@@ -84,6 +85,14 @@ function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPe
       const content = await readFileRange(vault, file, offset);
       return includeSourceMetadata ? sourcedJson(content, [{ path: file.path, text: JSON.parse(content).text }], "text") : content;
     },
+    ...(inspectFile && { inspectFile: async ({ path }) => {
+      if (onSearch) onSearch(`Inspecting vault file: ${path}`);
+      return JSON.stringify(await inspectFile(path));
+    } }),
+    ...(knowledge && prioritizeEmbedding && { prioritizeEmbedding: async ({ path }) => {
+      if (onSearch) onSearch(`Prioritizing embedding: ${path}`);
+      return JSON.stringify(await prioritizeEmbedding(path));
+    } }),
     ...(attachmentPaths.length && { readAttachment: async ({ path, offset }) => {
       if (!attachmentPaths.includes(path)) throw new Error("The requested note is not attached to this message.");
       if (onSearch) onSearch(`Reading attachment: ${path}`);

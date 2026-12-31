@@ -473,7 +473,7 @@ test("embeddings search is unavailable when vault context is disabled but local 
     observers: { onSearch: () => {} }
   }), /unknown or invalid tool/);
   assert.deepEqual(JSON.parse(h.requests[0].body).tools.map(tool => tool.function.name), [
-    "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file", "ask_user"
+    "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file", "inspect_file", "ask_user"
   ]);
 });
 
@@ -541,4 +541,210 @@ test("answer rejects misplaced or unknown request fields and hooks", async () =>
     /Unknown chat hook: observers\.requestToolPermission\./);
   await assert.rejects(plugin.answer("q", { contextMode: "none" }, { capabilities: { askUser: "yes" } }),
     /Chat hook capabilities\.askUser must be a function\./);
+});
+
+test("inspect_file reports embedding freshness and job status without reading file contents or leaking errors", async () => {
+  const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, toolPolicies: { ...DEFAULTS.toolPolicies, inspect_file: "allow" } };
+  plugin.indexJobs = new IndexJobs();
+  const files = {
+    "current.md": { path: "current.md", extension: "md", stat: { mtime: 100, size: 12 } },
+    "stale.md": { path: "stale.md", extension: "md", stat: { mtime: 200, size: 30 } },
+    "new.md": { path: "new.md", extension: "md", stat: { mtime: 300, size: 40 } },
+    "nostat.md": { path: "nostat.md", extension: "md" },
+    "LLM Chat Archives/a.md": { path: "LLM Chat Archives/a.md", extension: "md", stat: { mtime: 1, size: 1 } }
+  };
+  let reads = 0;
+  const vault = mockVault();
+  vault.getAbstractFileByPath = path => files[path] ?? null;
+  vault.cachedRead = async () => { reads++; return "SECRET NOTE BODY"; };
+  plugin.app = { vault };
+  plugin.indexState = {
+    config: plugin.indexConfig(),
+    lastFull: 1,
+    lastRun: 1,
+    files: { "current.md": [100, 12], "stale.md": [100, 12] }
+  };
+  const items = plugin.indexJobs.begin([files["stale.md"], files["new.md"]]);
+  plugin.indexJobs.update(items[0], "failed", "Provider 401 secret-token");
+  plugin.indexJobs.prioritize("new.md");
+
+  const calls = [
+    { function: { name: "inspect_file", arguments: { path: "current.md" } } },
+    { function: { name: "inspect_file", arguments: { path: "stale.md" } } },
+    { function: { name: "inspect_file", arguments: { path: "new.md" } } },
+    { function: { name: "inspect_file", arguments: { path: "nostat.md" } } },
+    { function: { name: "inspect_file", arguments: { path: "LLM Chat Archives/a.md" } } }
+  ];
+  h.requests = [];
+  h.respond = () => response({ message: h.requests.length === 1
+    ? { role: "assistant", tool_calls: calls }
+    : { role: "assistant", content: "done" } });
+  assert.equal(await plugin.answer("inspect", { contextMode: "none" },
+    { capabilities: { requestToolPermission: async () => true } }), "done");
+  assert.equal(reads, 0);
+  const toolMessages = JSON.parse(h.requests[1].body).messages.slice(-5).map(m => JSON.parse(m.content));
+  assert.deepEqual(toolMessages[0], {
+    path: "current.md", extension: "md", size: 12, mtime: 100,
+    indexStatus: "current", jobStatus: null, prioritized: false
+  });
+  assert.deepEqual(toolMessages[1], {
+    path: "stale.md", extension: "md", size: 30, mtime: 200,
+    indexStatus: "stale", jobStatus: "failed", prioritized: false
+  });
+  assert.equal(JSON.stringify(toolMessages[1]).includes("secret-token"), false);
+  assert.deepEqual(toolMessages[2], {
+    path: "new.md", extension: "md", size: 40, mtime: 300,
+    indexStatus: "not_indexed", jobStatus: "queued", prioritized: true
+  });
+  assert.equal(toolMessages[3].indexStatus, "unknown");
+  assert.match(toolMessages[4].error, /unavailable/i);
+
+  plugin.indexState.config = "different-config";
+  const mismatched = await plugin.inspectFileEmbedding("current.md");
+  assert.equal(mismatched.indexStatus, "unknown");
+});
+
+test("prioritize_embedding promotes queued work, avoids preemption, deduplicates, skips current files, and waits for flush", async () => {
+  const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
+  const { KnowledgeBase } = requireWithMocks("src/retrieval/knowledge", { obsidian });
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "local",
+    toolPolicies: { ...DEFAULTS.toolPolicies, prioritize_embedding: "allow", inspect_file: "allow" } };
+  plugin.indexJobs = new IndexJobs();
+  const a = { path: "a.md", extension: "md", stat: { mtime: 2, size: 2 } };
+  const b = { path: "b.md", extension: "md", stat: { mtime: 2, size: 2 } };
+  const c = { path: "c.md", extension: "md", stat: { mtime: 2, size: 2 } };
+  const current = { path: "current.md", extension: "md", stat: { mtime: 1, size: 1 } };
+  const byPath = new Map([a, b, c, current].map(f => [f.path, f]));
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [a, b, c, current];
+  vault.getAbstractFileByPath = path => byPath.get(path) ?? null;
+  vault.cachedRead = async file => `body of ${file.path}`;
+  plugin.app = { vault };
+  plugin.manifest = { id: "llms-for-vaults" };
+  plugin.indexState = {
+    config: plugin.indexConfig(), lastFull: 1, lastRun: 1,
+    files: { "current.md": [1, 1], "a.md": [1, 1], "b.md": [1, 1], "c.md": [1, 1] }
+  };
+
+  // Current file returns already_current without triggering indexing.
+  assert.deepEqual(await plugin.prioritizeFileEmbedding("current.md"), {
+    path: "current.md", status: "already_current", indexStatus: "current", jobStatus: null, prioritized: false
+  });
+  assert.ok(!plugin.indexing);
+
+  // During an active indexing run: a.md is running, b.md and c.md are queued.
+  // Prioritizing c.md promotes it ahead of b.md without preempting a.md, and deduplicates.
+  const embedded = [];
+  let releaseA;
+  let releaseFlush;
+  let flushStarted;
+  const aStarted = new Promise(resolve => {
+    const store = {
+      settings: plugin.settings,
+      list: async () => [],
+      upsert: async () => {},
+      delete: async () => {},
+      flush: () => new Promise(res => {
+        flushStarted?.();
+        releaseFlush = res;
+      })
+    };
+    const kb = new KnowledgeBase(vault, {
+      embed: async texts => {
+        embedded.push(texts[0]);
+        if (texts[0] === "body of a.md") {
+          resolve();
+          await new Promise(r => { releaseA = r; });
+        }
+        return [[1]];
+      }
+    }, store, plugin.indexJobs);
+    plugin.knowledge = () => kb;
+  });
+
+  const flushReady = new Promise(resolve => { flushStarted = resolve; });
+  const runPromise = plugin.runIndex();
+  await aStarted;
+
+  // Duplicate call on running file reports running without resetting it.
+  assert.deepEqual(await plugin.prioritizeFileEmbedding("a.md"), {
+    path: "a.md", status: "running", jobStatus: "running", prioritized: false
+  });
+  // Promote c.md twice; both succeed and deduplicate.
+  assert.deepEqual(await plugin.prioritizeFileEmbedding("c.md"), {
+    path: "c.md", status: "queued", jobStatus: "queued", prioritized: true
+  });
+  assert.deepEqual(await plugin.prioritizeFileEmbedding("c.md"), {
+    path: "c.md", status: "queued", jobStatus: "queued", prioritized: true
+  });
+
+  releaseA();
+  await flushReady;
+
+  // While waiting for store.flush(), c.md is in saving state and must still report stale (not current).
+  const savingInspection = await plugin.inspectFileEmbedding("c.md");
+  assert.equal(savingInspection.jobStatus, "saving");
+  assert.equal(savingInspection.indexStatus, "stale");
+  assert.deepEqual(await plugin.prioritizeFileEmbedding("c.md"), {
+    path: "c.md", status: "saving", jobStatus: "saving", prioritized: true
+  });
+
+  releaseFlush();
+  await runPromise;
+
+  assert.deepEqual(embedded, ["body of a.md", "body of c.md", "body of b.md"]);
+  const finalInspection = await plugin.inspectFileEmbedding("c.md");
+  assert.equal(finalInspection.jobStatus, "completed");
+  assert.equal(finalInspection.indexStatus, "current");
+});
+
+test("prioritize_embedding starts a non-blocking single-file job when idle and respects tool policy", async () => {
+  const { IndexJobs } = requireWithMocks("src/retrieval/jobs", { obsidian });
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, vectorStore: "local",
+    toolPolicies: { ...DEFAULTS.toolPolicies, prioritize_embedding: "deny", inspect_file: "allow" } };
+  plugin.indexJobs = new IndexJobs();
+  const note = { path: "todo.md", extension: "md", stat: { mtime: 5, size: 10 } };
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [note];
+  vault.getAbstractFileByPath = path => path === note.path ? note : null;
+  vault.cachedRead = async () => "todo body";
+  plugin.app = { vault };
+  plugin.manifest = { id: "llms-for-vaults" };
+  plugin.knowledge = () => ({ search: async () => [] });
+
+  let runCalls = 0;
+  let finishRun;
+  plugin.runIndex = ({ forcedFiles }) => {
+    runCalls++;
+    assert.deepEqual(forcedFiles.map(f => f.path), ["todo.md"]);
+    return new Promise(resolve => { finishRun = resolve; });
+  };
+
+  // Denied by policy: never starts indexing.
+  h.requests = [];
+  h.respond = () => response({ message: h.requests.length === 1
+    ? { role: "assistant", tool_calls: [{ function: { name: "prioritize_embedding", arguments: { path: "todo.md" } } }] }
+    : { role: "assistant", content: "denied" } });
+  assert.equal(await plugin.answer("embed todo", { contextMode: "retrieval" },
+    { capabilities: { requestToolPermission: async () => true } }), "denied");
+  assert.equal(runCalls, 0);
+  assert.match(JSON.parse(h.requests[1].body).messages.at(-1).content, /not approved|denied/i);
+
+  // Allowed by policy: returns immediately without awaiting runIndex completion.
+  plugin.settings.toolPolicies.prioritize_embedding = "allow";
+  h.requests = [];
+  h.respond = () => response({ message: h.requests.length === 1
+    ? { role: "assistant", tool_calls: [{ function: { name: "prioritize_embedding", arguments: { path: "todo.md" } } }] }
+    : { role: "assistant", content: "queued" } });
+  assert.equal(await plugin.answer("embed todo", { contextMode: "retrieval" },
+    { capabilities: { requestToolPermission: async () => true } }), "queued");
+  assert.equal(runCalls, 1);
+  assert.deepEqual(JSON.parse(JSON.parse(h.requests[1].body).messages.at(-1).content), {
+    path: "todo.md", status: "queued", jobStatus: "queued", prioritized: true
+  });
+  finishRun();
 });

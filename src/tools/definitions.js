@@ -68,6 +68,36 @@ const VAULT_READ_FILE_TOOL = {
     }
   }
 };
+const INSPECT_FILE_TOOL = {
+  type: "function",
+  function: {
+    name: "inspect_file",
+    description: "Inspect a supported vault file's embedding freshness and indexing job status without reading its contents.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", minLength: 1, maxLength: 1000, description: "Exact vault-relative file path." }
+      },
+      required: ["path"],
+      additionalProperties: false
+    }
+  }
+};
+const PRIORITIZE_EMBEDDING_TOOL = {
+  type: "function",
+  function: {
+    name: "prioritize_embedding",
+    description: "Queue a supported vault file for prioritized embedding indexing; returns immediately with its job status.",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string", minLength: 1, maxLength: 1000, description: "Exact vault-relative file path." }
+      },
+      required: ["path"],
+      additionalProperties: false
+    }
+  }
+};
 const READ_ATTACHMENT_TOOL = {
   type: "function",
   function: {
@@ -108,7 +138,8 @@ const READ_ONLY_TOOL_NAMES = [
   "vault_embeddings_search", "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file"
 ];
 const DEFINITIONS = [VAULT_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
-  VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, READ_ATTACHMENT_TOOL, ASK_USER_TOOL];
+  VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, INSPECT_FILE_TOOL, PRIORITIZE_EMBEDDING_TOOL,
+  READ_ATTACHMENT_TOOL, ASK_USER_TOOL];
 
 function toolDescription(name) {
   return DEFINITIONS.find(tool => tool.function.name === name).function.description;
@@ -116,6 +147,7 @@ function toolDescription(name) {
 
 module.exports = {
   VAULT_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
-  VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, READ_ATTACHMENT_TOOL, ASK_USER_TOOL,
+  VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, INSPECT_FILE_TOOL, PRIORITIZE_EMBEDDING_TOOL,
+  READ_ATTACHMENT_TOOL, ASK_USER_TOOL,
   READ_ONLY_TOOL_NAMES, DEFINITIONS, toolDescription
 };

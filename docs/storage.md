@@ -55,6 +55,8 @@ Changing the store, collection, embedding settings or chunking forces a full run
 
 Scheduling starts only after one successful manual index. A failed run waits for the next interval.
 
-Use **Open LLM indexing jobs** to inspect changed-note jobs, errors and the storage destination for the latest run. The list and destination are kept in memory only and are replaced on the next run.
+Use **Open LLM indexing jobs** to inspect queued files, errors and the storage destination for the latest run. Click **Prioritize** on a queued file, or right-click it in the file explorer and choose **Prioritize embedding indexing**. After the current file finishes, prioritized files run in the order you selected them, ahead of the rest of the queue.
+
+Right-click a supported file and choose **Force embedding reindex** to re-embed it even if it hasn't changed. If indexing is active, the file joins the priority queue without interrupting the current file. If indexing is idle, only the selected file is reindexed. Embedding privacy checks still apply. The queue and destination are kept in memory only and are replaced on the next run.
 
 A note is **Saving** after embedding while the built-in store waits for or performs its next disk write. It becomes **Completed** after a checkpoint or the final write succeeds. SQLite and ChromaDB complete each note as soon as the store finishes writing it. A run is done when no notes are queued, running or saving and the final index cleanup has finished. The progress bar counts failed, skipped and not-started notes as processed too; check the status counts for how many succeeded.

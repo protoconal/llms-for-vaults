@@ -2,7 +2,8 @@ const { estimatedTokens } = require("../models/limits");
 const { ToolRegistry } = require("./registry");
 const { compileMcpInputSchema } = require("../mcp/schema");
 const { VAULT_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
-  VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, READ_ATTACHMENT_TOOL, ASK_USER_TOOL } = require("./definitions");
+  VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, INSPECT_FILE_TOOL, PRIORITIZE_EMBEDDING_TOOL,
+  READ_ATTACHMENT_TOOL, ASK_USER_TOOL } = require("./definitions");
 // One entry per tool: its schema, the chat option that supplies its handler, an argument validator, and
 // whether it talks to the user (such decisions are always reported) and how its result is serialized.
 const TOOLS = [
@@ -20,6 +21,12 @@ const TOOLS = [
   { definition: VAULT_READ_FILE_TOOL, option: "readFile",
     parse: compileToolArguments(VAULT_READ_FILE_TOOL, readFileArgumentsError,
       readFileArguments, validateReadFileArguments) },
+  { definition: INSPECT_FILE_TOOL, option: "inspectFile",
+    parse: compileToolArguments(INSPECT_FILE_TOOL, inspectFileArgumentsError,
+      pathArguments, validateInspectFileArguments) },
+  { definition: PRIORITIZE_EMBEDDING_TOOL, option: "prioritizeEmbedding",
+    parse: compileToolArguments(PRIORITIZE_EMBEDDING_TOOL, prioritizeEmbeddingArgumentsError,
+      pathArguments, validatePrioritizeEmbeddingArguments) },
   { definition: READ_ATTACHMENT_TOOL, option: "readAttachment",
     parse: compileToolArguments(READ_ATTACHMENT_TOOL, attachmentArgumentsError,
       attachmentArguments, validateAttachmentArguments) },
@@ -120,6 +127,26 @@ function validateReadFileArguments(args) {
 
 function readFileArguments(args) {
   return { path: args.path, offset: args.offset ?? 0 };
+}
+
+function pathArguments(args) {
+  return { path: args.path };
+}
+
+function inspectFileArgumentsError() {
+  return "Chat endpoint requested an invalid vault file inspection.";
+}
+
+function validateInspectFileArguments(args) {
+  if (!args.path.trim() || args.path.length > 1000) throw new Error(inspectFileArgumentsError());
+}
+
+function prioritizeEmbeddingArgumentsError() {
+  return "Chat endpoint requested an invalid embedding prioritization.";
+}
+
+function validatePrioritizeEmbeddingArguments(args) {
+  if (!args.path.trim() || args.path.length > 1000) throw new Error(prioritizeEmbeddingArgumentsError());
 }
 
 function attachmentArgumentsError() {

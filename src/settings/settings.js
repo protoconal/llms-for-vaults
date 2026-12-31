@@ -17,24 +17,27 @@ const { secureStorageAvailable } = require("./secrets");
 const { isLoopbackHost } = require("../shared/loopback");
 const { approveDlp } = require("../policy/llm-dlp");
 const { isLocalEmbeddingEndpoint } = require("../retrieval/embedding-privacy");
+const { t } = require("../shared/i18n");
 
 function safeHostname(url) {
   try { return new URL(url).hostname; }
   catch { return ""; }
 }
 
-const TABS = [
-  ["panels", "Panels"],
-  ["chat", "Chat"],
-  ["embeddings", "Embeddings"],
-  ["providers", "Providers"],
-  ["storage", "Storage"],
-  ["indexing", "Indexing"],
-  ["ocr", "OCR"],
-  ["mcp", "MCP"],
-  ["policy", "Policy"],
-  ["privacy", "Privacy"]
-];
+function tabs() {
+  return [
+    ["panels", t("settings.tabs.panels")],
+    ["chat", t("settings.tabs.chat")],
+    ["embeddings", t("settings.tabs.embeddings")],
+    ["providers", t("settings.tabs.providers")],
+    ["storage", t("settings.tabs.storage")],
+    ["indexing", t("settings.tabs.indexing")],
+    ["ocr", t("settings.tabs.ocr")],
+    ["mcp", t("settings.tabs.mcp")],
+    ["policy", t("settings.tabs.policy")],
+    ["privacy", t("settings.tabs.privacy")]
+  ];
+}
 
 const ISSUE_URL = "https://github.com/protoconal/llms-for-vaults/issues/new?template=bug_report.yml";
 
@@ -50,10 +53,10 @@ class LLMSettings extends PluginSettingTab {
     this.hide();
     el.empty();
     el.addClass("llms-settings");
-    el.createEl("h2", { text: "LLMs for Vaults" });
+    el.createEl("h2", { text: t("settings.tabs.pluginHeading") });
     const nav = el.createDiv({ cls: "llms-tabs", attr: { role: "tablist" } });
     const body = el.createDiv({ cls: "llms-tab-body" });
-    for (const [id, label] of TABS) {
+    for (const [id, label] of tabs()) {
       const button = nav.createEl("button", { text: label, cls: "llms-tab" + (id === this.tab ? " is-active" : ""), attr: { role: "tab" } });
       button.onclick = () => { this.tab = id; this.display(); };
     }
@@ -61,13 +64,13 @@ class LLMSettings extends PluginSettingTab {
   }
   panelsTab(el) {
     const { plugin } = this;
-    new Setting(el).setName("Panels").setHeading()
-      .setDesc("Open a plugin panel in the main workspace.");
-    const textSize = new Setting(el).setName("Text size")
-      .setDesc("Scale chat messages, the message box, and the indexing jobs queue. 100% uses the theme's UI size.");
+    new Setting(el).setName(t("settings.panels.heading")).setHeading()
+      .setDesc(t("settings.panels.headingDesc"));
+    const textSize = new Setting(el).setName(t("settings.panels.textSizeName"))
+      .setDesc(t("settings.panels.textSizeDesc"));
     textSize.descEl.id = "llms-panel-text-size-help";
     textSize.addDropdown(dropdown => {
-      dropdown.selectEl.setAttribute("aria-label", "Text size");
+      dropdown.selectEl.setAttribute("aria-label", t("settings.panels.textSizeName"));
       dropdown.selectEl.setAttribute("aria-describedby", textSize.descEl.id);
       for (const size of PANEL_TEXT_SIZES) dropdown.addOption(String(size), `${size}%`);
       // Saving must not steal focus while keyboard users step through sizes.
@@ -76,39 +79,39 @@ class LLMSettings extends PluginSettingTab {
         save = save.then(async () => {
           const size = Number(value);
           try {
-            if (!PANEL_TEXT_SIZES.includes(size)) throw new Error("Invalid panel text size.");
+            if (!PANEL_TEXT_SIZES.includes(size)) throw new Error(t("settings.panels.invalidTextSize"));
             await saveSetting(plugin, "panelTextSize", size);
             plugin.refreshPanelTextSize();
           } catch (error) {
             if (dropdown.getValue() === value) dropdown.setValue(String(plugin.settings.panelTextSize));
-            new Notice(`Could not change panel text size: ${error.message}`);
+            new Notice(t("settings.panels.textSizeSaveFailed", { message: error.message }));
           }
         });
         return save;
       });
     });
     for (const [name, description, open] of [
-      ["Chat", "Open the chat panel.", () => this.plugin.openChat()],
-      ["Indexing / Embeddings Queue", "View indexing progress and embedding approvals.", () => this.plugin.openJobs()],
-      ["Chats", "Switch between chat workspaces and sessions.", () => this.plugin.openChatSessions()]
+      [t("settings.panels.chatName"), t("settings.panels.chatDesc"), () => this.plugin.openChat()],
+      [t("settings.panels.jobsName"), t("settings.panels.jobsDesc"), () => this.plugin.openJobs()],
+      [t("settings.panels.chatSessionsName"), t("settings.panels.chatSessionsDesc"), () => this.plugin.openChatSessions()]
     ]) {
       new Setting(el).setName(name).setDesc(description)
-        .addButton(button => button.setButtonText("Open").onClick(open));
+        .addButton(button => button.setButtonText(t("settings.panels.openButton")).onClick(open));
     }
-    new Setting(el).setName("Report an issue")
-      .setDesc("Open the GitHub bug report form in your browser.")
-      .addButton(button => button.setButtonText("Report issue").onClick(() => openExternal(ISSUE_URL)));
+    new Setting(el).setName(t("settings.panels.reportIssueName"))
+      .setDesc(t("settings.panels.reportIssueDesc"))
+      .addButton(button => button.setButtonText(t("settings.panels.reportIssueButton")).onClick(() => openExternal(ISSUE_URL)));
   }
   text(el, name, description, key, password = false) {
     const { plugin } = this;
-    new Setting(el).setName(name).setDesc(description).addText(t => {
-      t.setValue(plugin.settings[key]).onChange(async value => { plugin.settings[key] = value.trim(); await plugin.saveSettings(); });
-      if (password) t.inputEl.type = "password";
+    new Setting(el).setName(name).setDesc(description).addText(text => {
+      text.setValue(plugin.settings[key]).onChange(async value => { plugin.settings[key] = value.trim(); await plugin.saveSettings(); });
+      if (password) text.inputEl.type = "password";
     });
   }
   number(el, name, description, key, integer = false) {
     const { plugin } = this;
-    new Setting(el).setName(name).setDesc(description).addText(t => t.setValue(String(plugin.settings[key])).onChange(async value => {
+    new Setting(el).setName(name).setDesc(description).addText(text => text.setValue(String(plugin.settings[key])).onChange(async value => {
       plugin.settings[key] = parsePositiveNumber(value, integer);
       await plugin.saveSettings();
     }));
@@ -117,18 +120,18 @@ class LLMSettings extends PluginSettingTab {
     const { plugin } = this;
     const stored = plugin.settings[key];
     new Setting(el).setName(name).setDesc(description)
-      .addToggle(t => t.setValue(typeof stored === "boolean" ? stored : DEFAULTS[key]).onChange(async value => {
+      .addToggle(toggle => toggle.setValue(typeof stored === "boolean" ? stored : DEFAULTS[key]).onChange(async value => {
         plugin.settings[key] = value;
         await plugin.saveSettings();
       }));
   }
   testConnection(el, kind) {
-    const label = kind === "chat" ? "Chat" : "Embedding";
-    const setting = new Setting(el).setName(`Test ${label.toLowerCase()} API`)
-      .setDesc("Sends a short sample, not vault content. Remote providers may charge for this request.");
-    setting.addButton(b => b.setButtonText("Test connection").onClick(async () => {
-      b.setDisabled(true).setButtonText("Testing...");
-      setting.setDesc("Testing...");
+    const label = kind === "chat" ? t("settings.test.chatLabel") : t("settings.test.embeddingLabel");
+    const setting = new Setting(el).setName(kind === "chat" ? t("settings.test.testChatName") : t("settings.test.testEmbeddingName"))
+      .setDesc(t("settings.test.testDesc"));
+    setting.addButton(b => b.setButtonText(t("settings.test.testButton")).onClick(async () => {
+      b.setDisabled(true).setButtonText(t("settings.test.testing"));
+      setting.setDesc(t("settings.test.testing"));
       try {
         const configured = this.plugin.settings.testChatMaxTokens;
         const testMaxTokens = configured === 0 ? 0 : (parsePositiveNumber(configured, true) || DEFAULTS.testChatMaxTokens);
@@ -140,7 +143,7 @@ class LLMSettings extends PluginSettingTab {
             onSensitiveContent: rules => typeof this.plugin.confirmSensitiveContent === "function"
               ? this.plugin.confirmSensitiveContent(rules) : false
           });
-          result = "Chat API test succeeded.";
+          result = t("settings.test.chatSucceeded");
         } else {
           const sampleDoc = (this.plugin.settings.testEmbeddingDocument || "").trim() || DEFAULTS.testEmbeddingDocument;
           const sampleQuery = (this.plugin.settings.testEmbeddingQuery || "").trim() || DEFAULTS.testEmbeddingQuery;
@@ -151,117 +154,117 @@ class LLMSettings extends PluginSettingTab {
           }
           const [document] = await models.embed([sampleDoc]);
           const [query] = await models.embed([sampleQuery], "query");
-          if (document.length !== query.length) throw new Error("Document and query embedding dimensions differ.");
-          result = `Embedding API test succeeded: ${document.length} dimensions (document and query).`;
+          if (document.length !== query.length) throw new Error(t("settings.test.dimensionsDiffer"));
+          result = t("settings.test.embeddingSucceeded", { dimensions: document.length });
         }
         setting.setDesc(result);
         new Notice(result);
       } catch (error) {
-        const message = `${label} API test failed: ${error.message}`;
+        const message = t("settings.test.testFailed", { label, message: error.message });
         setting.setDesc(message);
         new Notice(message, 10000);
       } finally {
-        b.setDisabled(false).setButtonText("Test connection");
+        b.setDisabled(false).setButtonText(t("settings.test.testButton"));
       }
     }));
   }
   chatTab(el) {
     const { plugin } = this;
-    new Setting(el).setName("Connection").setHeading();
+    new Setting(el).setName(t("settings.chat.connectionHeading")).setHeading();
     modelSelector(el, plugin, "chat");
-    new Setting(el).setName("Testing").setHeading();
-    this.number(el, "Test connection max tokens", "Token cap for Test chat API (default 256; 0 leaves it to the provider). Reasoning models need budget for thinking plus output.", "testChatMaxTokens", true);
+    new Setting(el).setName(t("settings.chat.testingHeading")).setHeading();
+    this.number(el, t("settings.chat.testMaxTokensName"), t("settings.chat.testMaxTokensDesc"), "testChatMaxTokens", true);
     this.testConnection(el, "chat");
-    new Setting(el).setName("Chat").setHeading();
-    this.number(el, "Max reply tokens", "Caps chat reply length; 0 leaves it to the provider.", "chatMaxTokens", true);
-    this.number(el, "Request timeout (seconds)", "How long a chat, embedding or model-list request may run before it is cancelled (for streaming, how long it may stay silent). Default 600; 0 disables the timeout.", "requestTimeoutSeconds", true);
-    this.number(el, "Chat context tokens", "Context window for compaction; 0 uses published metadata when available. Set this to the actual configured window for Ollama or other providers without metadata.", "chatContextTokens", true);
-    this.toggle(el, "Silence request limit warnings",
-      "Hide Request limit notices in chat transcripts. Warnings are still logged to the developer console.",
+    new Setting(el).setName(t("settings.chat.chatHeading")).setHeading();
+    this.number(el, t("settings.chat.maxReplyTokensName"), t("settings.chat.maxReplyTokensDesc"), "chatMaxTokens", true);
+    this.number(el, t("settings.chat.requestTimeoutName"), t("settings.chat.requestTimeoutDesc"), "requestTimeoutSeconds", true);
+    this.number(el, t("settings.chat.contextTokensName"), t("settings.chat.contextTokensDesc"), "chatContextTokens", true);
+    this.toggle(el, t("settings.chat.silenceLimitWarningsName"),
+      t("settings.chat.silenceLimitWarningsDesc"),
       "suppressRequestLimitWarnings");
-    this.toggle(el, "Include tool calls in chat exports",
-      "Include tool call notices when exporting a chat to Markdown.", "includeToolCallsInExport");
-    this.toggle(el, "Stream chat responses",
-      "Stream assistant replies and reasoning traces live while generating (uses fetch instead of Obsidian requestUrl).",
+    this.toggle(el, t("settings.chat.exportToolCallsName"),
+      t("settings.chat.exportToolCallsDesc"), "includeToolCallsInExport");
+    this.toggle(el, t("settings.chat.streamResponsesName"),
+      t("settings.chat.streamResponsesDesc"),
       "streamChatResponses");
-    this.toggle(el, "Enable scheduled indexing",
-      "Allow scheduled indexing after a manual index. Chat context is controlled by its toggles.",
+    this.toggle(el, t("settings.chat.scheduledIndexingName"),
+      t("settings.chat.scheduledIndexingDesc"),
       "useRetrieval");
-    new Setting(el).setName("Tools").setHeading();
-    this.number(el, "Max tool calls", "Maximum tool calls allowed per chat message; 0 uses the default of 20.", "maxToolCalls", true);
-    this.toggle(el, "Bypass tool call limit",
-      "When enabled, the Max tool calls limit is ignored. This can allow unbounded provider tool loops.",
+    new Setting(el).setName(t("settings.chat.toolsHeading")).setHeading();
+    this.number(el, t("settings.chat.maxToolCallsName"), t("settings.chat.maxToolCallsDesc"), "maxToolCalls", true);
+    this.toggle(el, t("settings.chat.bypassToolCallLimitName"),
+      t("settings.chat.bypassToolCallLimitDesc"),
       "bypassToolCallLimit");
-    new Setting(el).setName("Vault text search").setHeading();
-    this.number(el, "Max file size for fast search (MB)",
-      "vault_obsidian_search uses RE2, which runs out of memory on very large files. Larger files use the fallbacks below. Default 2; 0 removes the limit.",
+    new Setting(el).setName(t("settings.chat.textSearchHeading")).setHeading();
+    this.number(el, t("settings.chat.textSearchMaxFileName"),
+      t("settings.chat.textSearchMaxFileDesc"),
       "textSearchMaxFileMB");
     this.largeFileFallbacks(el);
   }
   largeFileFallbacks(el) {
     const { plugin } = this;
     const labels = {
-      embeddings: ["Indexed chunks", "Search the file's stored embedding chunks, one at a time, when the file has not changed since it was indexed."],
-      javascript: ["JavaScript search", "Search the whole file with JavaScript's regular expressions. Slower, and holds the file in memory."]
+      embeddings: [t("settings.chat.fallbackEmbeddingsName"), t("settings.chat.fallbackEmbeddingsDesc")],
+      javascript: [t("settings.chat.fallbackJavascriptName"), t("settings.chat.fallbackJavascriptDesc")]
     };
-    new Setting(el).setName("Large file fallbacks")
-      .setDesc("Tried in order for files over the size limit; the first one that applies is used. Files no enabled fallback can search are skipped.");
+    new Setting(el).setName(t("settings.chat.largeFileFallbacksName"))
+      .setDesc(t("settings.chat.largeFileFallbacksDesc"));
     const enabled = plugin.settings.textSearchLargeFileFallbacks;
     const save = async list => { plugin.settings.textSearchLargeFileFallbacks = list; await plugin.saveSettings(); this.display(); };
     const order = [...enabled, ...LARGE_FILE_FALLBACKS.filter(id => !enabled.includes(id))];
     order.forEach(id => {
       const index = enabled.indexOf(id);
-      const setting = new Setting(el).setName(`${index >= 0 ? `${index + 1}. ` : ""}${labels[id][0]}`).setDesc(labels[id][1]);
+      const setting = new Setting(el).setName(index >= 0 ? t("settings.chat.fallbackOrderedName", { position: index + 1, label: labels[id][0] }) : labels[id][0]).setDesc(labels[id][1]);
       if (index >= 0) {
-        setting.addExtraButton(b => b.setIcon("arrow-up").setTooltip("Try earlier").setDisabled(index === 0).onClick(() => {
+        setting.addExtraButton(b => b.setIcon("arrow-up").setTooltip(t("settings.chat.fallbackTryEarlier")).setDisabled(index === 0).onClick(() => {
           if (index === 0) return;
           const list = [...enabled];
           [list[index - 1], list[index]] = [list[index], list[index - 1]];
           return save(list);
         }));
-        setting.addExtraButton(b => b.setIcon("arrow-down").setTooltip("Try later").setDisabled(index === enabled.length - 1).onClick(() => {
+        setting.addExtraButton(b => b.setIcon("arrow-down").setTooltip(t("settings.chat.fallbackTryLater")).setDisabled(index === enabled.length - 1).onClick(() => {
           if (index === enabled.length - 1) return;
           const list = [...enabled];
           [list[index], list[index + 1]] = [list[index + 1], list[index]];
           return save(list);
         }));
       }
-      setting.addToggle(t => t.setValue(index >= 0).onChange(value =>
+      setting.addToggle(toggle => toggle.setValue(index >= 0).onChange(value =>
         save(value ? [...enabled, id] : enabled.filter(entry => entry !== id))));
     });
   }
   embeddingsTab(el) {
     const { plugin } = this;
-    new Setting(el).setName("Connection").setHeading();
+    new Setting(el).setName(t("settings.embeddings.connectionHeading")).setHeading();
     modelSelector(el, plugin, "embedding");
-    new Setting(el).setName("Testing").setHeading();
-    this.text(el, "Test document text", "Sample document text sent by Test embedding API (leave blank for default).", "testEmbeddingDocument");
-    this.text(el, "Test query text", "Sample query text sent by Test embedding API (leave blank for default).", "testEmbeddingQuery");
+    new Setting(el).setName(t("settings.embeddings.testingHeading")).setHeading();
+    this.text(el, t("settings.embeddings.testDocumentName"), t("settings.embeddings.testDocumentDesc"), "testEmbeddingDocument");
+    this.text(el, t("settings.embeddings.testQueryName"), t("settings.embeddings.testQueryDesc"), "testEmbeddingQuery");
     this.testConnection(el, "embeddings");
   }
   providersTab(el) { providersTab(el, this.plugin, () => this.display()); }
   storageTab(el) {
     const { plugin } = this;
-    new Setting(el).setName("Vector store").setHeading();
-    new Setting(el).setName("Backend").setDesc("The built-in index needs no setup. The others are optional.")
-      .addDropdown(d => d.addOption("local", "Built-in (no setup)").addOption("chroma", "ChromaDB server").addOption("sqlite", "SQLite + sqlite-vec (advanced)")
+    new Setting(el).setName(t("settings.storage.vectorStoreHeading")).setHeading();
+    new Setting(el).setName(t("settings.storage.backendName")).setDesc(t("settings.storage.backendDesc"))
+      .addDropdown(d => d.addOption("local", t("settings.storage.backendLocal")).addOption("chroma", t("settings.storage.backendChroma")).addOption("sqlite", t("settings.storage.backendSqlite"))
         .setValue(plugin.settings.vectorStore).onChange(async value => { plugin.settings.vectorStore = value; await plugin.saveSettings(); plugin.startSqliteServer(); this.display(); }));
-    this.text(el, "Collection", "Use a separate collection for each vault and embedding model.", "collection");
+    this.text(el, t("settings.storage.collectionName"), t("settings.storage.collectionDesc"), "collection");
     if (plugin.settings.vectorStore === "chroma") {
-      this.text(el, "ChromaDB URL", "ChromaDB v2 server URL.", "chromaUrl");
-      this.text(el, "ChromaDB token", secureStorageAvailable(plugin.app)
-        ? "Optional bearer token for an authenticated server; stored in Obsidian's secret storage. Sent only over HTTPS or to a loopback host."
-        : "Optional bearer token for an authenticated server. This Obsidian version has no secret storage (needs 1.11.4 or later), so it is stored unencrypted in plugin data. Sent only over HTTPS or to a loopback host.",
+      this.text(el, t("settings.storage.chromaUrlName"), t("settings.storage.chromaUrlDesc"), "chromaUrl");
+      this.text(el, t("settings.storage.chromaTokenName"), secureStorageAvailable(plugin.app)
+        ? t("settings.storage.chromaTokenSecureDesc")
+        : t("settings.storage.chromaTokenPlainDesc"),
       "chromaToken", true);
       if (/^http:/i.test(plugin.settings.chromaUrl) && !isLoopbackHost(safeHostname(plugin.settings.chromaUrl))) {
-        el.createDiv({ cls: "llms-notice", text: "This ChromaDB URL uses plain HTTP to a non-loopback host, so note text sent for indexing and search is not encrypted in transit. Use HTTPS if the network is not fully trusted." });
+        el.createDiv({ cls: "llms-notice", text: t("settings.storage.chromaInsecureNotice") });
       }
-      this.text(el, "ChromaDB tenant", "Existing tenant name.", "chromaTenant");
-      this.text(el, "ChromaDB database", "Existing database name.", "chromaDatabase");
+      this.text(el, t("settings.storage.chromaTenantName"), t("settings.storage.chromaTenantDesc"), "chromaTenant");
+      this.text(el, t("settings.storage.chromaDatabaseName"), t("settings.storage.chromaDatabaseDesc"), "chromaDatabase");
     } else if (plugin.settings.vectorStore === "sqlite") {
-      el.createDiv({ cls: "llms-notice", text: "SQLite requires desktop, a separately installed SQLite CLI and the sqlite-vec extension. See the README. The plugin runs one background sqlite3 process per database, started on first use." });
-      this.toggle(el, "Binary prefilter",
-        "Shortlist candidates by 1-bit (sign) vectors, then rank them by full-precision cosine. Much faster on large indexes, but a match the shortlist misses is not found. Turn off to score every stored vector at full precision.",
+      el.createDiv({ cls: "llms-notice", text: t("settings.storage.sqliteNotice") });
+      this.toggle(el, t("settings.storage.binaryPrefilterName"),
+        t("settings.storage.binaryPrefilterDesc"),
         "sqliteBinarySearch");
     }
     if (plugin.settings.vectorStore === "sqlite" || plugin.sqliteServers().length) this.sqliteServerSetting(el);
@@ -270,36 +273,36 @@ class LLMSettings extends PluginSettingTab {
   }
   sqliteServerSetting(el) {
     const { plugin } = this;
-    const setting = new Setting(el).setName("SQLite background server");
+    const setting = new Setting(el).setName(t("settings.storage.sqliteServerName"));
     const describe = () => {
       const servers = plugin.sqliteServers();
       setting.setDesc(servers.length
-        ? servers.map(s => `Running (pid ${s.pid}, ${s.requests} requests since ${new Date(s.startedAt).toLocaleTimeString()}): ${s.databasePath}`).join("\n") + "\nIt restarts automatically on the next index or search."
-        : "Not running. It starts when SQLite is selected, and on the next index or search.");
+        ? servers.map(s => t("settings.storage.sqliteServerRunning", { pid: s.pid, requests: s.requests, time: new Date(s.startedAt).toLocaleTimeString(), path: s.databasePath })).join("\n") + "\n" + t("settings.storage.sqliteServerRestartNote")
+        : t("settings.storage.sqliteServerStopped"));
     };
     describe();
-    setting.addButton(b => b.setButtonText("Refresh").onClick(describe));
-    setting.addButton(b => b.setButtonText("Kill server").setWarning().onClick(() => { plugin.stopSqliteServers(); describe(); }));
+    setting.addButton(b => b.setButtonText(t("settings.storage.sqliteServerRefresh")).onClick(describe));
+    setting.addButton(b => b.setButtonText(t("settings.storage.sqliteServerKill")).setWarning().onClick(() => { plugin.stopSqliteServers(); describe(); }));
   }
   indexingTab(el) {
-    new Setting(el).setName("Schedule").setHeading();
-    this.number(el, "Auto-index interval (hours)", "Re-embeds only notes whose modified time or size changed. 0 disables. Starts after your first manual index.", "autoIndexHours");
-    this.number(el, "Full re-index interval (days)", "Re-embeds every note to catch edits that keep the same modified time and size. 0 disables.", "fullReindexDays");
-    new Setting(el).setName("Actions").setHeading();
-    new Setting(el).setName("Index vault now").setDesc("Embeds new and changed notes.")
-      .addButton(b => b.setButtonText("Index").setCta().onClick(() => this.plugin.runIndex()));
-    new Setting(el).setName("Full re-index").setDesc("Re-embeds every note.")
-      .addButton(b => b.setButtonText("Full re-index").onClick(() => this.plugin.runIndex({ full: true })));
+    new Setting(el).setName(t("settings.indexing.scheduleHeading")).setHeading();
+    this.number(el, t("settings.indexing.autoIndexName"), t("settings.indexing.autoIndexDesc"), "autoIndexHours");
+    this.number(el, t("settings.indexing.fullReindexIntervalName"), t("settings.indexing.fullReindexIntervalDesc"), "fullReindexDays");
+    new Setting(el).setName(t("settings.indexing.actionsHeading")).setHeading();
+    new Setting(el).setName(t("settings.indexing.indexNowName")).setDesc(t("settings.indexing.indexNowDesc"))
+      .addButton(b => b.setButtonText(t("settings.indexing.indexNowButton")).setCta().onClick(() => this.plugin.runIndex()));
+    new Setting(el).setName(t("settings.indexing.fullReindexName")).setDesc(t("settings.indexing.fullReindexDesc"))
+      .addButton(b => b.setButtonText(t("settings.indexing.fullReindexButton")).onClick(() => this.plugin.runIndex({ full: true })));
   }
   ocrTab(el) {
-    this.toggle(el, "Include PDFs and images",
-      "Opt in to locally extracting text from PDFs and PNG/JPEG images for indexing and vault tools. Extracted text is sent to the configured embedding provider during indexing. Requires Poppler and Tesseract.",
+    this.toggle(el, t("settings.ocr.includeBinaryName"),
+      t("settings.ocr.includeBinaryDesc"),
       "includeBinaryFiles");
     const { ocrCommand, testOcrTools } = require("../vault/file-text");
     for (const [tool, key] of [["tesseract", "tesseractPath"], ["pdftotext", "pdftotextPath"], ["pdftoppm", "pdftoppmPath"]]) {
-      const description = "Absolute executable path; leave blank to use PATH. Enter the path only, without quotes or arguments.";
-      const setting = new Setting(el).setName(`${tool} executable`).setDesc(description);
-      setting.addText(text => text.setPlaceholder(`Use ${tool} on PATH`).setValue(this.plugin.settings[key] ?? "")
+      const description = t("settings.ocr.executableDesc");
+      const setting = new Setting(el).setName(t("settings.ocr.executableName", { tool })).setDesc(description);
+      setting.addText(text => text.setPlaceholder(t("settings.ocr.executablePlaceholder", { tool })).setValue(this.plugin.settings[key] ?? "")
         .onChange(async value => {
           this.plugin.settings[key] = value.trim();
           try {
@@ -307,22 +310,22 @@ class LLMSettings extends PluginSettingTab {
             setting.setDesc(description);
           } catch (error) { setting.setDesc(error.message); }
           try { await this.plugin.saveSettings(); }
-          catch (error) { setting.setDesc(`Could not save ${tool} path: ${error.message}`); }
+          catch (error) { setting.setDesc(t("settings.ocr.executableSaveFailed", { tool, message: error.message })); }
         }));
     }
-    const test = new Setting(el).setName("Test OCR executables")
-      .setDesc("Runs each configured executable with its version flag; no vault content is sent.");
-    test.addButton(button => button.setButtonText("Test executables").onClick(async () => {
+    const test = new Setting(el).setName(t("settings.ocr.testName"))
+      .setDesc(t("settings.ocr.testDesc"));
+    test.addButton(button => button.setButtonText(t("settings.ocr.testButton")).onClick(async () => {
       button.setDisabled(true);
       try {
         await testOcrTools(this.plugin.settings);
-        test.setDesc("All OCR executables ran successfully.");
+        test.setDesc(t("settings.ocr.testSucceeded"));
       } catch (error) {
-        test.setDesc(`OCR executable test failed: ${error.message}`);
-        new Notice(`OCR executable test failed: ${error.message}`, 10000);
+        test.setDesc(t("settings.ocr.testFailed", { message: error.message }));
+        new Notice(t("settings.ocr.testFailed", { message: error.message }), 10000);
       } finally { button.setDisabled(false); }
     }));
-    el.createDiv({ cls: "llms-notice", text: "PDF pages without embedded text are OCRed in English; images on pages with embedded text are not scanned separately. OCR can miss or misread content. Reindex after changing this setting." });
+    el.createDiv({ cls: "llms-notice", text: t("settings.ocr.limitationsNotice") });
   }
   mcpTab(el) {
     serverPanel(el, this.plugin, () => this.display());
@@ -330,9 +333,9 @@ class LLMSettings extends PluginSettingTab {
   }
   policyTab(el) {
     const { plugin } = this;
-    new Setting(el).setName("Tool call policies").setHeading();
-    const fallback = new Setting(el).setName("Default policy")
-      .setDesc("Used for new and unconfigured built-in tools. MCP and Obsidian subplugin tools have separate per-tool policies. Deny policies cannot be bypassed by the chat-session approval bypass.")
+    new Setting(el).setName(t("settings.policy.toolPoliciesHeading")).setHeading();
+    const fallback = new Setting(el).setName(t("settings.policy.defaultPolicyName"))
+      .setDesc(t("settings.policy.defaultPolicyDesc"))
       .addDropdown(d => addPolicyOptions(d)
         .setValue(toolPolicyOrAsk(plugin.settings.defaultToolPolicy))
         .onChange(async value => {
@@ -340,8 +343,8 @@ class LLMSettings extends PluginSettingTab {
           await plugin.saveSettings();
         }));
     fallback.settingEl.addClass("llms-policy-default");
-    this.toggle(el, "Scan chat requests for personal information",
-      "Checks outbound chat messages and MCP or Obsidian subplugin tool arguments. Matches require separate approval for each destination; file-specific chat exceptions do not apply to tool calls.",
+    this.toggle(el, t("settings.policy.piiScanName"),
+      t("settings.policy.piiScanDesc"),
       "piiScanEnabled");
     for (const tool of getToolDefinitions()) {
       const name = tool.function.name;
@@ -352,10 +355,10 @@ class LLMSettings extends PluginSettingTab {
             await plugin.saveSettings();
           }));
     }
-    new Setting(el).setName("Trusted Obsidian subplugin tools").setHeading()
-      .setDesc("These tools run in-process with Obsidian's existing privileges; registration does not sandbox or restrict them. Each tool is disabled until explicitly enabled.");
+    new Setting(el).setName(t("settings.policy.subpluginToolsHeading")).setHeading()
+      .setDesc(t("settings.policy.subpluginToolsDesc"));
     const subpluginEntries = plugin.subpluginToolEntries?.() || [];
-    if (!subpluginEntries.length) el.createDiv({ cls: "llms-notice", text: "No trusted Obsidian subplugin tools are currently registered." });
+    if (!subpluginEntries.length) el.createDiv({ cls: "llms-notice", text: t("settings.policy.noSubpluginTools") });
     for (const tool of subpluginEntries) {
       const name = tool.definition.function.name;
       const configured = plugin.settings.subpluginTools?.[name] || {};
@@ -370,7 +373,7 @@ class LLMSettings extends PluginSettingTab {
         };
         try { await saveSetting(plugin, "subpluginTools", next); return true; }
         catch (error) {
-          new Notice(`Subplugin tool setting not saved: ${error.message}`);
+          new Notice(t("settings.policy.subpluginSaveFailed", { message: error.message }));
           return false;
         }
       };

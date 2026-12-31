@@ -253,9 +253,202 @@ test("jobs view shows progress, per-status counts and colour classes, and keeps 
   await view.onClose();
 });
 
-test("scheduled indexing skips matching files and continues without opening approvals", async () => {
+test("prioritizing queued jobs runs them next in selection order and updates the jobs panel", async () => {
+  const { JobsView } = requireWithMocks("src/retrieval/jobs", { obsidian });
+  const jobs = new IndexJobs();
+  const files = ["a.md", "b.md", "c.md", "d.md"].map(path => ({ path, extension: "md", stat: { mtime: 1, size: 1 } }));
+  const order = [];
+  const dom = fakeDom();
+  const view = new JobsView(null, jobs);
+  view.contentEl = dom.root;
+  await view.onOpen();
+
+  let releaseFirst;
+  const firstStarted = new Promise(resolve => { releaseFirst = resolve; });
+  let continueFirst;
+  const firstGate = new Promise(resolve => { continueFirst = resolve; });
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => files, cachedRead: async file => file.path }, {
+    embed: async texts => {
+      order.push(texts[0]);
+      if (texts[0] === "a.md") {
+        releaseFirst();
+        await firstGate;
+      }
+      return [[1]];
+    }
+  }, { list: async () => [], upsert: async () => {}, delete: async () => {} }, jobs);
+
+  const run = kb.index();
+  await firstStarted;
+  const buttons = dom.withClass("llms-job-priority");
+  assert.equal(buttons[0].hidden, true);
+  assert.equal(buttons[2].hidden, false);
+  assert.equal(buttons[2].disabled, false);
+
+  buttons[3].listeners.click();
+  buttons[2].listeners.click();
+  assert.equal(buttons[3].disabled, true);
+  assert.equal(buttons[3].text, "Prioritized");
+  assert.equal(buttons[2].disabled, true);
+
+  continueFirst();
+  await run;
+  assert.deepEqual(order, ["a.md", "d.md", "c.md", "b.md"]);
+  assert.ok(dom.withClass("llms-job-priority").every(button => button.hidden));
+  await view.onClose();
+});
+
+test("file menu exposes prioritize and force reindex actions and handles active and idle runs", async () => {
   const plugin = new LLMPlugin();
-  plugin.settings = { ...DEFAULTS, vectorStore: "local", embeddingProvider: "openai",
+  plugin.settings = { ...DEFAULTS, vectorStore: "local", collection: "file-menu-test" };
+  plugin.indexJobs = new IndexJobs();
+  const files = new Map([
+    ["a.md", { path: "a.md", extension: "md", stat: { mtime: 1, size: 1 } }],
+    ["b.md", { path: "b.md", extension: "md", stat: { mtime: 1, size: 1 } }],
+    ["c.md", { path: "c.md", extension: "md", stat: { mtime: 1, size: 1 } }],
+    ["LLM Chat Archives/note.md", { path: "LLM Chat Archives/note.md", extension: "md", stat: { mtime: 1, size: 1 } }],
+    ["folder", { path: "folder" }]
+  ]);
+  const vault = mockVault();
+  vault.getMarkdownFiles = () => [files.get("a.md"), files.get("b.md"), files.get("c.md")];
+  vault.getAbstractFileByPath = path => files.get(path);
+  vault.cachedRead = async file => file.path;
+  plugin.app = { vault };
+  plugin.manifest = { id: "llms-for-vaults" };
+
+  const menuItemsFor = file => {
+    const items = [];
+    const menu = {
+      addItem(callback) {
+        const item = { title: "", disabled: false, onClickHandler: null,
+          setTitle(title) { item.title = title; return item; },
+          setIcon() { return item; },
+          setDisabled(disabled) { item.disabled = disabled; return item; },
+          onClick(fn) { item.onClickHandler = fn; return item; } };
+        callback(item);
+        items.push(item);
+      }
+    };
+    plugin.addIndexFileActions(menu, file);
+    return items;
+  };
+
+  assert.equal(menuItemsFor(files.get("folder")).length, 0);
+  assert.equal(menuItemsFor(files.get("LLM Chat Archives/note.md")).length, 0);
+
+  const idleItems = menuItemsFor(files.get("c.md"));
+  assert.equal(idleItems[0].title, "Prioritize embedding indexing");
+  assert.equal(idleItems[0].disabled, true);
+  assert.equal(idleItems[1].title, "Force embedding reindex");
+
+  // Idle force reindex indexes only the selected file without touching lastRun.
+  const embedded = [];
+  h.respond = options => {
+    if (options.url.endsWith("/api/embed")) {
+      embedded.push(...JSON.parse(options.body).input);
+      return response({ embeddings: [[1]] });
+    }
+    throw new Error(`Unexpected request: ${options.url}`);
+  };
+  await idleItems[1].onClickHandler();
+  assert.deepEqual(embedded, ["c.md"]);
+  assert.equal(plugin.indexState.lastRun, 0);
+  assert.deepEqual(plugin.indexState.files["c.md"], [1, 1]);
+
+  // During an active run, forcing an unchanged file queues it ahead of remaining notes without interrupting the current file.
+  embedded.length = 0;
+  let releaseFirst, continueFirst;
+  const firstStarted = new Promise(resolve => { releaseFirst = resolve; });
+  const firstGate = new Promise(resolve => { continueFirst = resolve; });
+  h.respond = async options => {
+    if (options.url.endsWith("/api/embed")) {
+      const input = JSON.parse(options.body).input;
+      embedded.push(...input);
+      if (input[0] === "a.md") {
+        releaseFirst();
+        await firstGate;
+      }
+      return response({ embeddings: [[1]] });
+    }
+    throw new Error(`Unexpected request: ${options.url}`);
+  };
+
+  const activeRun = plugin.runIndex();
+  await firstStarted;
+  const bItems = menuItemsFor(files.get("b.md"));
+  assert.equal(bItems[0].disabled, false);
+  const cItems = menuItemsFor(files.get("c.md"));
+  assert.equal(cItems[0].disabled, true);
+  await cItems[1].onClickHandler();
+  continueFirst();
+  await activeRun;
+  assert.deepEqual(embedded, ["a.md", "c.md", "b.md"]);
+});
+
+test("the index scheduler does not run before the first index or while scheduling is disabled or busy", async t => {
+  const hour = 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: 48 * hour });
+  const plugin = new LLMPlugin();
+  plugin.app = { vault: mockVault() };
+  plugin.settings = { ...DEFAULTS, useRetrieval: true, autoIndexHours: 1, fullReindexDays: 1 };
+  const runIndex = t.mock.method(plugin, "runIndex", async () => {});
+
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "no previous indexing run");
+
+  const state = await plugin.loadIndexState();
+  state.lastRun = state.lastFull = hour;
+  plugin.settings.useRetrieval = false;
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "scheduling is off");
+
+  plugin.settings.useRetrieval = true;
+  plugin.indexing = true;
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "indexing is already running");
+
+  plugin.indexing = false;
+  plugin.settings.autoIndexHours = plugin.settings.fullReindexDays = 0;
+  await plugin.tick();
+  assert.equal(runIndex.mock.callCount(), 0, "both intervals are disabled");
+});
+
+test("the index scheduler honors interval boundaries and prefers a due full rebuild", async t => {
+  const hour = 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: hour });
+  const plugin = new LLMPlugin();
+  plugin.app = { vault: mockVault() };
+  plugin.settings = { ...DEFAULTS, useRetrieval: true, autoIndexHours: 1, fullReindexDays: 1 };
+  const state = await plugin.loadIndexState();
+  state.lastRun = state.lastFull = Date.now();
+  const runIndex = t.mock.method(plugin, "runIndex", async () => {});
+  const requests = () => runIndex.mock.calls.map(call => call.arguments);
+
+  t.mock.timers.tick(hour - 1);
+  await plugin.tick();
+  assert.deepEqual(requests(), []);
+
+  t.mock.timers.tick(1);
+  await plugin.tick();
+  assert.deepEqual(requests(), [[{ auto: true }]]);
+
+  runIndex.mock.resetCalls();
+  t.mock.timers.tick(23 * hour - 1);
+  await plugin.tick();
+  assert.deepEqual(requests(), [[{ auto: true }]], "full rebuild is not due yet");
+
+  runIndex.mock.resetCalls();
+  t.mock.timers.tick(1);
+  await plugin.tick();
+  assert.deepEqual(requests(), [[{ auto: true, full: true }]], "both are due; only the full rebuild runs");
+});
+
+test("scheduled indexing skips matching files and continues without opening approvals", async t => {
+  const hour = 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ["Date"], now: hour });
+  const plugin = new LLMPlugin();
+  plugin.settings = { ...DEFAULTS, useRetrieval: true, autoIndexHours: 1, fullReindexDays: 0,
+    vectorStore: "local", embeddingProvider: "openai",
     embeddingUrl: "https://embed.example.com/v1", piiScanEnabled: false,
     piiRules: [{ id: "secret", name: "Secret", pattern: "SECRET", targets: ["all_vault_content"] }] };
   plugin.indexJobs = new IndexJobs();
@@ -270,7 +463,11 @@ test("scheduled indexing skips matching files and continues without opening appr
     if (options.url.endsWith("/embeddings")) return response({ data: [{ index: 0, embedding: [1] }] });
     throw new Error(`Unexpected request: ${options.url}`);
   };
-  await plugin.runIndex({ auto: true });
+  const state = await plugin.loadIndexState();
+  state.config = plugin.indexConfig();
+  state.lastRun = state.lastFull = Date.now();
+  t.mock.timers.tick(hour);
+  await plugin.tick();
   assert.deepEqual(plugin.indexJobs.items.map(item => item.status), ["skipped", "completed"]);
   const requests = h.requests.filter(request => request.url.endsWith("/embeddings"));
   assert.equal(requests.length, 1);

@@ -1,0 +1,64 @@
+name: crowdin
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [src/locales/en.json, crowdin.yml]
+  schedule:
+    - cron: "0 5 * * 1"
+permissions:
+  contents: read
+concurrency:
+  group: crowdin
+  cancel-in-progress: false
+jobs:
+  sync:
+    # Does nothing until the CROWDIN_PROJECT_ID variable and CROWDIN_PERSONAL_TOKEN secret are configured.
+    if: vars.CROWDIN_PROJECT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Upload English strings and download translations
+        uses: crowdin/github-action@c056ce8775da27bb0648edc1b2164349b2a25cc0 # v3.6.1
+        with:
+          config: crowdin.yml
+          upload_sources: ${{ github.event_name != 'schedule' }}
+          upload_translations: false
+          download_translations: ${{ github.event_name != 'push' }}
+          skip_untranslated_strings: true
+          push_translations: false
+          create_pull_request: false
+        env:
+          CROWDIN_PROJECT_ID: ${{ vars.CROWDIN_PROJECT_ID }}
+          CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}
+      # Translations are checked here because pull requests opened with GITHUB_TOKEN do not start other workflows.
+      - name: Check translations and open a pull request
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" src/locales
+          node scripts/check-locales.js --sync
+          if [ -z "$(git status --porcelain -- src/locales)" ]; then
+            echo "No translation changes."
+            exit 0
+          fi
+          branch=l10n/crowdin
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$branch"
+          git add src/locales
+          git commit -m "chore(l10n): update translations from Crowdin"
+          git push --force origin "$branch"
+          if [ "$(gh pr view "$branch" --json state --jq .state 2>/dev/null)" != "OPEN" ]; then
+            gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+              --title "chore(l10n): update translations from Crowdin" \
+              --body "Translations downloaded from Crowdin and checked with \`npm run i18n:check\`. Close and reopen this pull request to run the test workflow."
+          fi
