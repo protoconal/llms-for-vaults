@@ -28,6 +28,7 @@ const MAX_DISCOVERY_PAGES = 100;
 const MAX_DISCOVERED_TOOLS = 500;
 const MAX_DISCOVERY_BYTES = 1024 * 1024;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const encoder = new TextEncoder();
 
 class McpHttpClientError extends Error {
   constructor(code, message) {
@@ -267,7 +268,7 @@ class McpHttpClient {
         const page = await withRequestSignal({ ...request, timeout: remaining }, sdkRequest =>
           this.#client.request({ method: "tools/list", params: cursor === undefined ? {} : { cursor } }, dependencies().ListToolsResultSchema, sdkRequest));
         if (performance.now() > deadline) throw failure("TIMEOUT", "MCP tool discovery timed out");
-        bytes += new TextEncoder().encode(JSON.stringify(page.tools)).byteLength;
+        bytes += encoder.encode(JSON.stringify(page.tools)).byteLength;
         if (tools.length + page.tools.length > MAX_DISCOVERED_TOOLS || bytes > MAX_DISCOVERY_BYTES) {
           throw failure("LIMIT", "MCP tool discovery exceeded the tool or definition size limit");
         }

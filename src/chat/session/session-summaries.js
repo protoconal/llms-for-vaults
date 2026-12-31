@@ -68,7 +68,7 @@ function toolActionsSummary(session) {
   };
 }
 
-function noteDefaultsSummary(session) {
+function noteDefaultsSummary(session, { includeVaultFiles = true } = {}) {
   const settings = session.plugin.settings;
   const configuredRules = Array.isArray(settings.piiRules) ? settings.piiRules : DEFAULT_PII_RULES;
   const ruleNames = new Map(configuredRules.map(rule => [rule.id, rule.name]));
@@ -99,14 +99,16 @@ function noteDefaultsSummary(session) {
     }
   }
   const activeNotePath = session.plugin?.app?.workspace?.getActiveFile?.()?.path || "";
-  const vaultFiles = typeof session.plugin?.app?.vault?.getMarkdownFiles === "function"
+  const vaultFiles = includeVaultFiles && typeof session.plugin?.app?.vault?.getMarkdownFiles === "function"
     ? session.plugin.app.vault.getMarkdownFiles().map(file => file.path).sort((a, b) => a.localeCompare(b))
     : [];
-  const availableNotes = [...new Set([
-    ...(activeNotePath ? [activeNotePath] : []),
-    ...notes.map(note => note.path),
-    ...vaultFiles
-  ])];
+  const availableNotes = includeVaultFiles
+    ? [...new Set([
+        ...(activeNotePath ? [activeNotePath] : []),
+        ...notes.map(note => note.path),
+        ...vaultFiles
+      ])]
+    : [];
   const availableRules = configuredRules
     .filter(rule => typeof rule?.id === "string" && rule.id)
     .map(rule => ({ id: rule.id, name: rule.name || rule.id }));

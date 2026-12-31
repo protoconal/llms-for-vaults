@@ -4,6 +4,7 @@ const { validateServer } = require("./connections");
 const { TOOL_POLICY_VALUES } = require("../policy/policy-values");
 const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../shared/constants");
 const MCP_RESULT_PREFIX = "[UNTRUSTED MCP TOOL RESULT:";
+const encoder = new TextEncoder();
 
 function mcpToolName(serverId, toolName) {
   return "mcp_" + createHash("sha256").update(JSON.stringify([serverId, toolName])).digest("hex").slice(0, 48);
@@ -98,7 +99,7 @@ function mcpChatTools(settings, connections, localServerUrl = null) {
           return current.policy;
         },
         parse: args => {
-          if (new TextEncoder().encode(JSON.stringify(args)).byteLength > EXTERNAL_ARGS_BYTE_LIMIT) {
+          if (encoder.encode(JSON.stringify(args)).byteLength > EXTERNAL_ARGS_BYTE_LIMIT) {
             throw new Error("MCP tool arguments exceed the 8 KiB limit.");
           }
           return parseSchema(args);

@@ -16,16 +16,25 @@ const LEVEL_TEXT = {
 // replies, which naturally contain the URL. Overlap with this text is the strongest exfiltration signal.
 function modelContextTexts(session) {
   const texts = [];
+  const seenMessages = new Set();
+  const seenTexts = new Set();
+  const pushText = text => {
+    if (!seenTexts.has(text)) {
+      seenTexts.add(text);
+      texts.push(text);
+    }
+  };
   const add = message => {
-    if (!message || message.role === "assistant") return;
-    if (typeof message.content === "string") texts.push(message.content);
-    else if (message.content !== undefined && message.content !== null) texts.push(JSON.stringify(message.content));
+    if (!message || message.role === "assistant" || seenMessages.has(message)) return;
+    seenMessages.add(message);
+    if (typeof message.content === "string") pushText(message.content);
+    else if (message.content !== undefined && message.content !== null) pushText(JSON.stringify(message.content));
   };
   for (const request of session.requestTraceEntries || []) {
     for (const message of request.messages || []) add(message);
   }
   for (const message of session.history || []) add(message);
-  if (typeof session.summary === "string" && session.summary) texts.push(session.summary);
+  if (typeof session.summary === "string" && session.summary) pushText(session.summary);
   return texts;
 }
 

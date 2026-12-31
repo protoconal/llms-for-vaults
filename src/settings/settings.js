@@ -19,6 +19,7 @@ const { encryptionPanel } = require("./encryption-panel");
 const { isLoopbackHost } = require("../shared/loopback");
 const { approveDlp } = require("../policy/llm-dlp");
 const { isLocalEmbeddingEndpoint } = require("../retrieval/embedding-privacy");
+const { AUTO_RENAME_MODES } = require("../chat/session/chat-naming");
 const { t } = require("../shared/i18n");
 
 function safeHostname(url) {
@@ -185,7 +186,7 @@ class LLMSettings extends PluginSettingTab {
         .addOption("off", t("settings.chat.autoRenameOff"))
         .addOption("first-message", t("settings.chat.autoRenameFirstMessage"))
         .addOption("model", t("settings.chat.autoRenameModel"))
-        .setValue(["off", "first-message", "model"].includes(plugin.settings.autoRenameChats) ? plugin.settings.autoRenameChats : "off")
+        .setValue(AUTO_RENAME_MODES.includes(plugin.settings.autoRenameChats) ? plugin.settings.autoRenameChats : "off")
         .onChange(async value => { plugin.settings.autoRenameChats = value; await plugin.saveSettings(); }));
     this.number(el, t("settings.chat.maxReplyTokensName"), t("settings.chat.maxReplyTokensDesc"), "chatMaxTokens", true);
     this.number(el, t("settings.chat.requestTimeoutName"), t("settings.chat.requestTimeoutDesc"), "requestTimeoutSeconds", true);

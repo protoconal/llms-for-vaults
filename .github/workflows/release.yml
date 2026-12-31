@@ -49,6 +49,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -70,14 +71,19 @@ jobs:
       - name: Refuse a version that already has a tag
         env:
           VERSION: ${{ steps.bump.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" > /dev/null; then
+          if GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            git ls-remote --exit-code --tags origin "refs/tags/$VERSION" > /dev/null; then
             echo "::error::Tag $VERSION already exists. Pick a different bump or version, or delete that tag (and its release) first."
             exit 1
           fi
       - name: Commit, tag and push
         env:
           VERSION: ${{ steps.bump.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -86,7 +92,10 @@ jobs:
             git commit -m "chore: release $VERSION"
           fi
           git tag "$VERSION"
-          git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/$VERSION"
   binaries:
     uses: ./.github/workflows/sqlite-binaries.yml
     permissions:

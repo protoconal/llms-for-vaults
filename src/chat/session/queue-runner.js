@@ -115,11 +115,11 @@ async function processQueue(session) {
                 turnReasoning += chunk;
                 lastReasoningStreamed = !!streaming;
                 session.streamingReasoning = turnReasoning;
-                session.emit();
+                session.emitStream();
               },
               onStreamContent: chunk => {
                 session.streamingContent += chunk;
-                session.emit();
+                session.emitStream();
               },
               onCompactionUsage: usage => session.reportUsage(usage, false),
               onSensitiveContentAutoAction: event => session.reportSensitiveContentAutoAction(event),

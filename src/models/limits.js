@@ -4,9 +4,11 @@ function positiveInteger(value) {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
+const encoder = new TextEncoder();
+
 // UTF-8 bytes are a sizing heuristic, not a tokenizer or a guaranteed bound.
 function estimatedTokens(text) {
-  return new TextEncoder().encode(text).length;
+  return encoder.encode(text).length;
 }
 
 const CATALOG_TTL_MS = 60 * 60 * 1000;

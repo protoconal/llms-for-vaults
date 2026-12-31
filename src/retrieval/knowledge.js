@@ -8,6 +8,7 @@ const { abortError } = require("../models/http");
 const { DEFAULT_PRIORITY_BOOST, normalizeMinScore, rankResults } = require("./scoring");
 
 const EMBEDDING_CONCURRENCY = 3;
+const UPSERT_BATCH_BYTES = 4 * 1024 * 1024;
 const SEARCH_RESULTS = 5;
 const SEARCH_OVERFETCH = 3;
 const FLUSH_INTERVAL_MS = 60 * 1000;
@@ -54,6 +55,10 @@ function chunkNote(path, text) {
   return chunks;
 }
 
+function upsertEntryBytes(chunk, vector) {
+  return (chunk.id.length + chunk.path.length + chunk.text.length) * 3 + (vector?.length || 0) * 20;
+}
+
 class KnowledgeBase {
   /** @param {import("../shared/types").VectorStore} store */
   constructor(vault, models, store, jobs = null, { includeBinaryFiles = false, embeddingPrivacy = null, requestApproval = null,
@@ -94,7 +99,20 @@ class KnowledgeBase {
         vectors.push(...result);
       }
     }
-    await this.store.upsert(chunks, vectors);
+    for (let start = 0; start < chunks.length;) {
+      let end = start, bytes = 0;
+      while (end < chunks.length && end - start < EMBEDDING_BATCH_SIZE) {
+        const next = upsertEntryBytes(chunks[end], vectors[end]);
+        if (end > start && bytes + next > UPSERT_BATCH_BYTES) break;
+        bytes += next;
+        end++;
+      }
+      await this.store.upsert(
+        start === 0 && end === chunks.length ? chunks : chunks.slice(start, end),
+        start === 0 && end === chunks.length ? vectors : vectors.slice(start, end)
+      );
+      start = end;
+    }
     const newIds = new Set(chunks.map(c => c.id));
     await this.store.delete(staleCandidates.filter(id => !newIds.has(id)));
     return newIds;

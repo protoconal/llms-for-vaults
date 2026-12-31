@@ -10,11 +10,7 @@ Either delete the code and its tests or wire it into the UI:
 
 - `SubpluginToolRegistry.providerList`
 - `ModelClient.limitWarnings`
-- the `noteDefaults` and `sessionToolPolicies` fields built in
-  `ChatPanel.svelte` and never read
 - the branch in `compactConversation` that accepts a function as `options`
-- `scripts/convert-epub.js`, a stub that copies the file; the pipeline uses
-  `scripts/convert-epub.py`
 
 ## Test-only exports
 

@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const { pluginDataPath } = require("../../shared/plugin-paths");
 const { SnapshotFile } = require("../../shared/snapshot-file");
 const { ChatQueueStore } = require("./chat-queue-store");
@@ -87,7 +88,7 @@ class ChatSessionManager {
   create() {
     return this.run(async () => {
       let id;
-      do { id = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`; }
+      do { id = `s-${randomUUID()}`; }
       while (this.items.some(item => item.id === id));
       const item = { id, name: `Chat ${this.items.length + 1}` };
       const items = [...this.items, item];
@@ -132,7 +133,7 @@ class ChatSessionManager {
   async publishState(state, name, kind = "Branch") {
       let id, store;
       do {
-        id = `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        id = `s-${randomUUID()}`;
         store = new ChatQueueStore(this.vault, this.pluginId, id);
       } while (this.items.some(item => item.id === id) ||
         (await Promise.all(store.snapshots.paths().map(path => this.adapter.exists(path)))).some(Boolean));

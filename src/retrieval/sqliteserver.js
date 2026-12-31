@@ -81,6 +81,8 @@ class SQLiteServer {
     this.schema = null;
     const message = this.stderr.trim();
     this.settle(error || new Error(message || `SQLite process exited with code ${code}`), null, message);
+    this.output = "";
+    this.stderr = "";
   }
   settle(error, result, stderr) {
     const pending = this.current;
@@ -106,6 +108,8 @@ class SQLiteServer {
     this.child = null;
     this.schema = null;
     this.settle(new Error("SQLite server was stopped."));
+    this.output = "";
+    this.stderr = "";
     try { child.stdin.end(); } catch (_) { /* already closed */ }
     child.kill();
     return true;

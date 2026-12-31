@@ -2,10 +2,33 @@
 
 import html
 import pathlib
+import re
 import sys
 import zipfile
 from html.parser import HTMLParser
-from xml.etree import ElementTree
+try:
+    from defusedxml import ElementTree
+    _HAS_DEFUSEDXML = True
+except ImportError:
+    from xml.etree import ElementTree
+    _HAS_DEFUSEDXML = False
+
+_UNSAFE_XML_DECL = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def parse_xml(raw):
+    if not _HAS_DEFUSEDXML:
+        if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+            text = raw.decode("utf-32", errors="replace")
+        elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            text = raw.decode("utf-16", errors="replace")
+        elif b"\x00" in raw:
+            raise ValueError("Refusing to parse XML containing NUL bytes without defusedxml.")
+        else:
+            text = raw.decode("utf-8", errors="replace")
+        if _UNSAFE_XML_DECL.search(text):
+            raise ValueError("Refusing to parse XML containing DOCTYPE or ENTITY declarations.")
+    return ElementTree.fromstring(raw)
 
 
 class TextExtractor(HTMLParser):
@@ -35,13 +58,13 @@ def convert(epub_path, output_dir):
     output_dir.mkdir(parents=True, exist_ok=True)
 
     with zipfile.ZipFile(epub_path) as archive:
-        container = ElementTree.fromstring(archive.read("META-INF/container.xml"))
+        container = parse_xml(archive.read("META-INF/container.xml"))
         rootfile = next(
             element for element in container.iter()
             if local_name(element.tag) == "rootfile"
         )
         opf_path = rootfile.attrib["full-path"]
-        opf = ElementTree.fromstring(archive.read(opf_path))
+        opf = parse_xml(archive.read(opf_path))
 
         manifest = {}
         for element in opf.iter():

@@ -91,6 +91,32 @@ function formatSkillMarkdown({ description = "", context = "active", instruction
   return lines.join("\n");
 }
 
+function hasSafeSkillSegments(filePath) {
+  if (typeof filePath !== "string" || !filePath || filePath.startsWith("/") || filePath.endsWith("/") ||
+      filePath.includes("\\") || filePath.includes("\0") || filePath.includes("..") || !/\.md$/i.test(filePath)) {
+    return false;
+  }
+  const parts = filePath.split("/");
+  return parts.every(part => part && part !== "." && part !== "..") && parts[parts.length - 1].slice(0, -3).length > 0;
+}
+
+function isDeletableSkillPath(filePath, source, pluginDir = null) {
+  if (!hasSafeSkillSegments(filePath)) return false;
+  if (source === "vault") return filePath.startsWith(`${SKILLS_FOLDER}/`);
+  if (source === "plugin") {
+    if (pluginDir) {
+      const base = pluginDir.replace(/\/+$/, "");
+      if (!base || base.startsWith("/") || base.includes("\\") || base.includes("\0") || base.includes("..") ||
+          base.split("/").some(part => !part || part === "." || part === "..")) {
+        return false;
+      }
+      return filePath.startsWith(`${base}/`) && !filePath.slice(base.length + 1).includes("/");
+    }
+    return /(?:^|\/)skills\/[^/\\]+\.md$/i.test(filePath);
+  }
+  return false;
+}
+
 async function saveSkill(vault, pluginDir, { name, description = "", context = "active", instructions = "", source = "vault", existingId = "" }) {
   const safeName = validateSkillName(name);
   const content = formatSkillMarkdown({ description, context, instructions });
@@ -98,6 +124,11 @@ async function saveSkill(vault, pluginDir, { name, description = "", context = "
   if (source === "vault") {
     const targetPath = `${SKILLS_FOLDER}/${safeName}.md`;
     const targetId = `vault:${targetPath}`;
+    const oldPath = existingId && existingId !== targetId && existingId.startsWith("vault:")
+      ? existingId.slice("vault:".length) : null;
+    if (oldPath !== null && !isDeletableSkillPath(oldPath, "vault")) {
+      throw new Error("Invalid skill path.");
+    }
     const existingTarget = vault.getAbstractFileByPath(targetPath);
     if (existingTarget && existingId !== targetId) {
       throw new Error(`A vault skill named "${safeName}" already exists.`);
@@ -110,8 +141,7 @@ async function saveSkill(vault, pluginDir, { name, description = "", context = "
     } else {
       await vault.create(targetPath, content);
     }
-    if (existingId && existingId !== targetId && existingId.startsWith("vault:")) {
-      const oldPath = existingId.slice("vault:".length);
+    if (oldPath !== null) {
       const oldFile = vault.getAbstractFileByPath(oldPath);
       if (oldFile) await vault.delete(oldFile);
     }
@@ -123,6 +153,11 @@ async function saveSkill(vault, pluginDir, { name, description = "", context = "
   }
   const targetPath = `${pluginDir}/${safeName}.md`;
   const targetId = `plugin:${targetPath}`;
+  const oldPath = existingId && existingId !== targetId && existingId.startsWith("plugin:")
+    ? existingId.slice("plugin:".length) : null;
+  if (oldPath !== null && !isDeletableSkillPath(oldPath, "plugin", pluginDir)) {
+    throw new Error("Invalid skill path.");
+  }
   if (await adapter.exists(targetPath) && existingId !== targetId) {
     throw new Error(`A plugin skill named "${safeName}" already exists.`);
   }
@@ -130,23 +165,24 @@ async function saveSkill(vault, pluginDir, { name, description = "", context = "
     await adapter.mkdir(pluginDir);
   }
   await adapter.write(targetPath, content);
-  if (existingId && existingId !== targetId && existingId.startsWith("plugin:")) {
-    const oldPath = existingId.slice("plugin:".length);
-    if (adapter.remove && await adapter.exists(oldPath)) await adapter.remove(oldPath);
+  if (oldPath !== null && adapter.remove && await adapter.exists(oldPath)) {
+    await adapter.remove(oldPath);
   }
   return parseSkill(targetPath, content, "plugin");
 }
 
-async function deleteSkill(vault, skill) {
+async function deleteSkill(vault, skill, pluginDir = null) {
   if (!skill?.custom || typeof skill.path !== "string" || !skill.path) {
     throw new Error("Only custom skills can be deleted.");
   }
   if (skill.source === "vault") {
+    if (!isDeletableSkillPath(skill.path, "vault")) throw new Error("Invalid skill path.");
     const file = vault.getAbstractFileByPath(skill.path);
     if (file) await vault.delete(file);
     return;
   }
   if (skill.source === "plugin") {
+    if (!isDeletableSkillPath(skill.path, "plugin", pluginDir)) throw new Error("Invalid skill path.");
     const adapter = vault.adapter;
     if (!adapter?.remove) throw new Error("Plugin skills folder does not support deleting files.");
     if (!adapter.exists || await adapter.exists(skill.path)) await adapter.remove(skill.path);

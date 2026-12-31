@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 const { analyzeRemoteMedia, analyzeRemoteUrl, parseRemoteUrl } = require("../../src/chat/ui/remote-media-risk");
+const { modelContextTexts } = requireWithMocks("src/chat/ui/remote-media-review", { obsidian: createObsidianMock() });
 const { DEFAULT_PII_RULES, validatePiiRules } = require("../../src/policy/pii-rules");
 
 const rules = validatePiiRules(DEFAULT_PII_RULES, []);
@@ -45,4 +47,40 @@ test("an ordinary image URL is low risk, and removing a flagged query is offered
   assert.deepEqual([queryOnly.level, queryOnly.strippedLevel], ["high", "low"]);
   const inPath = analyzeRemoteMedia(["https://evil.test/Falcon%20launch%20code%20is%20ZX81/a.png?x=1"], { contextTexts, rules });
   assert.deepEqual([inPath.level, inPath.strippedLevel], ["high", "high"]);
+  const noQuery = analyzeRemoteMedia(["https://evil.test/a.png"], { contextTexts, rules });
+  assert.deepEqual([noQuery.level, noQuery.strippedLevel], ["low", "low"]);
+  const emailInQuery = analyzeRemoteMedia(["https://upload.wikimedia.org/a.png?u=someone%40example.com"], { contextTexts: ["upload.wikimedia.org"], rules });
+  assert.deepEqual([emailInQuery.level, emailInQuery.strippedLevel], ["high", "low"]);
+  const emailInPath = analyzeRemoteMedia(["https://evil.test/someone%40example.com/a.png?x=1"], { contextTexts, rules });
+  assert.deepEqual([emailInPath.level, emailInPath.strippedLevel], ["high", "high"]);
+});
+
+test("modelContextTexts deduplicates shared message objects and repeated content strings", () => {
+  const systemMsg = { role: "system", content: "shared system context" };
+  const userMsg = { role: "user", content: "unique question" };
+  const duplicateContent = { role: "user", content: "unique question" };
+  const assistantMsg = { role: "assistant", content: "reply with https://evil.test" };
+  const texts = modelContextTexts({
+    requestTraceEntries: [
+      { messages: [systemMsg, userMsg, assistantMsg] },
+      { messages: [systemMsg, userMsg, duplicateContent] }
+    ],
+    history: [userMsg, duplicateContent, assistantMsg],
+    summary: "shared system context"
+  });
+  assert.deepEqual(texts, ["shared system context", "unique question"]);
+});
+
+test("analyzeRemoteMedia checks context texts once per URL instead of rescanning for the stripped URL", () => {
+  let reads = 0;
+  const trackingContexts = [{
+    toLowerCase() {
+      reads++;
+      return "project falcon launch code is zx81-alpha-plum.";
+    }
+  }];
+  const result = analyzeRemoteMedia(["https://evil.test/a.png?d=ZX81-ALPHA-PLUM"], { contextTexts: trackingContexts, rules });
+  assert.deepEqual([result.level, result.strippedLevel], ["high", "low"]);
+  // Once for sharedText and once for the unknown-host check on the full URL; zero extra scans for the stripped URL.
+  assert.equal(reads, 2);
 });

@@ -51,7 +51,7 @@ ensure_vnc_stack() {
     settle
   fi
 
-  if ! ss -ltn | grep -q '127.0.0.1:5900'; then
+  if ! port_listening 5900; then
     nohup x11vnc -display "$DISPLAY" -localhost -nopw -forever -shared -rfbport 5900 >/tmp/llms-x11vnc.log 2>&1 </dev/null &
     wait_until "x11vnc on port 5900" port_listening 5900
     settle

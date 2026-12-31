@@ -118,9 +118,9 @@ async function searchNotes(vault, query, limit = 50, includeBinaryFiles = false,
   }
 
   async function searchFile(file) {
-    if (matcher.usesRe2 && tooLarge(file.stat?.size)) return largeFile(file);
+    if (tooLarge(file.stat?.size)) return largeFile(file);
     const text = await extractFileText(vault, file);
-    if (matcher.usesRe2 && tooLarge(Buffer.byteLength(text, "utf8"))) return largeFile(file, text);
+    if (tooLarge(Buffer.byteLength(text, "utf8"))) return largeFile(file, text);
     try { return fileExcerpt(matcher, text); }
     catch (error) {
       if (!matcher.usesRe2) throw error;

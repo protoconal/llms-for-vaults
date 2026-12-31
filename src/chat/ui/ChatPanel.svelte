@@ -1,48 +1,41 @@
 <script>
-  import { MarkdownRenderer, setIcon } from "obsidian";
+  import { setIcon } from "obsidian";
 
   const icon = name => node => {
     setIcon(node, name);
   };
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
   import NoteDefaultsPanel from "./NoteDefaultsPanel.svelte";
-  import SentRequests from "./SentRequests.svelte";
   import ToolPermissionPrompt from "./ToolPermissionPrompt.svelte";
   import SensitiveContentPrompt from "./SensitiveContentPrompt.svelte";
-  import NotePicker from "./NotePicker.svelte";
+  import ChatTranscript from "./ChatTranscript.svelte";
+  import ChatQueue from "./ChatQueue.svelte";
+  import NotePriorityControls from "./NotePriorityControls.svelte";
   import { MESSAGE_LIMIT } from "../session/chat-attachments";
-  import { isArchivePath } from "../../vault/archive-path";
   import { skillCommand } from "../../vault/skills";
   import { usesActiveNote, usesVault } from "../session/context-mode";
   import { ruleColor } from "../../settings/rule-colors";
   // A rule is identified by the colour set for it under Settings > Privacy (or its deterministic default), as its circle there.
   const colorOf = rule => ruleColor(session.plugin.settings.piiRuleColors, rule.ruleId);
-  import { toolNoticeDetails, compactToolArgument } from "../session/tool-display";
-  import { isPrivacyNotice } from "../session/notice-kind";
-  import { renderGatedMarkdown } from "./remote-media";
-  import { remoteMediaGate } from "./remote-media-review";
 
   let { session, app, owner, onBranch, onFullExport, onFullImport, title = "LLM Chat", sessionCount = 1, onOpenSessions = null,
     draft = $bindable(""), attachments = $bindable([]) } = $props();
   const tooltipId = $props.id();
   const encoder = new TextEncoder();
+  let noteDefaultsOpen = $state(false);
   let state = $state.raw(snapshot());
+  let streamingReasoning = $state(untrack(() => session.streamingReasoning));
+  let streamingContent = $state(untrack(() => session.streamingContent));
   let menuOpen = $state(false);
   let toolActionsOpen = $state(false);
-  let noteDefaultsOpen = $state(false);
   let priorityPickerOpen = $state(false);
-  let priorityDraftNote = $state("");
-  let priorityDraftMode = $state("high");
-  let priorityDraftScope = $state("message");
   let messagePriorities = $state([]);
-  let indexedFiles = $state(null);
   let slashIndex = $state(0);
   let slashDismissed = $state(false);
-  let scroller;
+  let scroller = $state();
   let input;
-  let copied = $state(-1);
   let submitting = $state(false);
   let branching = $state(false);
   let branchError = $state("");
@@ -54,18 +47,7 @@
     return encoder.encode(text).length;
   }
 
-  function snapshot() {
-    const noteDefaults = [];
-    for (const [path, actions] of session.notePiiActions || []) {
-      for (const [ruleId, action] of actions) noteDefaults.push({ path, ruleId, action });
-    }
-    for (const [path, rules] of session.silencedPiiRules || []) {
-      for (const ruleId of rules) {
-        if (!noteDefaults.some(item => item.path === path && item.ruleId === ruleId)) {
-          noteDefaults.push({ path, ruleId, action: "allow" });
-        }
-      }
-    }
+  function snapshot({ includeVaultFiles = noteDefaultsOpen } = {}) {
     return {
       transcript: session.transcript.map(message => ({
         ...message,
@@ -77,16 +59,15 @@
       skillId: session.skillId, skills: session.skills, hasMessages: session.messages.length > 0,
       queue: session.queue.map(job => ({ ...job })), loading: session.loading, storageError: session.storageError,
       loadFailed: session.loadFailed, toolActivity: session.toolActivity,
-      streamingReasoning: session.streamingReasoning, streamingContent: session.streamingContent,
       pendingQuestion: session.pendingQuestion,
       pendingPermission: session.pendingPermission, bypassAskPolicies: session.bypassAskPolicies,
       pendingSensitiveContent: session.pendingSensitiveContent,
-      noteDefaults,
-      unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
-      sessionToolPolicies: [...(session.sessionToolPolicies || [])].map(([toolName, policy]) => ({ toolName, policy })),
+      unredactedDisclosures: session.pendingSensitiveContent
+        ? Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]]))
+        : {},
       notePriorities: [...(session.notePriorities || [])].map(([path, mode]) => ({ path, mode })),
       toolActions: session.toolActionsSummary(),
-      noteDefaultsSummary: session.noteDefaultsSummary(),
+      noteDefaultsSummary: session.noteDefaultsSummary({ includeVaultFiles }),
       usage: { ...session.usage },
       chatModels: session.chatModels(),
       selectedChatModel: session.selectedChatModel(),
@@ -100,19 +81,45 @@
     if (behavior === "auto") scroller.scrollTop = scroller.scrollHeight;
     else scroller.scrollTo({ top: scroller.scrollHeight, behavior });
   }
-  // Streaming emits once per chunk; rebuild the snapshot at most once per interval.
+  function syncStreaming() {
+    streamingReasoning = session.streamingReasoning;
+    streamingContent = session.streamingContent;
+  }
   async function refresh() {
     state = snapshot();
+    syncStreaming();
     await tick();
     scrollToBottom("smooth");
   }
+  // Streaming emits once per chunk; update only the live text without rebuilding the structural snapshot.
+  async function refreshStream() {
+    syncStreaming();
+    await tick();
+    scrollToBottom("auto");
+  }
   $effect(() => {
     let timer = null;
+    let streamTimer = null;
     const frame = requestAnimationFrame(() => scrollToBottom());
     const unsubscribe = session.subscribe(() => {
-      if (timer === null) timer = setTimeout(() => { timer = null; refresh(); }, 50);
+      if (timer === null) {
+        timer = setTimeout(() => {
+          timer = null;
+          if (streamTimer !== null) { clearTimeout(streamTimer); streamTimer = null; }
+          refresh();
+        }, 50);
+      }
     });
-    return () => { unsubscribe(); clearTimeout(timer); cancelAnimationFrame(frame); };
+    const unsubscribeStream = session.subscribeStream(() => {
+      if (streamTimer === null) streamTimer = setTimeout(() => { streamTimer = null; refreshStream(); }, 50);
+    });
+    return () => {
+      unsubscribe();
+      unsubscribeStream();
+      clearTimeout(timer);
+      clearTimeout(streamTimer);
+      cancelAnimationFrame(frame);
+    };
   });
 
   const panelTextSize = $derived(state.panelTextSize);
@@ -173,64 +180,7 @@
     saveAttachment(attachment);
   }
 
-  const availableVaultNotes = $derived.by(() => {
-    const files = app?.vault?.getMarkdownFiles?.() || [];
-    return files.map(file => file.path).filter(path => path && !isArchivePath(path)).sort((a, b) => a.localeCompare(b));
-  });
-  let queueCollapsed = $state(false);
-  const queueFailedCount = $derived(state.queue.filter(job => job.status === "failed").length);
   const totalPriorityCount = $derived(state.notePriorities.length + messagePriorities.length);
-  const vaultEmbeddingsDisabled = $derived(!usesVault(state.contextMode));
-  const unindexedPriorityPaths = $derived.by(() => {
-    if (!indexedFiles) return [];
-    const paths = new Set([
-      ...state.notePriorities.map(item => item.path),
-      ...messagePriorities.map(item => item.path)
-    ]);
-    return [...paths].filter(path => !indexedFiles.has(path));
-  });
-  const unindexedDraft = $derived(Boolean(priorityDraftNote && indexedFiles && !indexedFiles.has(priorityDraftNote)));
-  const unindexedSet = $derived(new Set(unindexedPriorityPaths));
-  $effect(() => {
-    if (!priorityPickerOpen && !totalPriorityCount) return;
-    let active = true;
-    const loader = session.plugin?.loadIndexState?.();
-    if (loader && typeof loader.then === "function") {
-      loader.then(indexState => {
-        if (!active) return;
-        indexedFiles = indexState?.files ? new Set(Object.keys(indexState.files)) : new Set();
-      }).catch(() => { /* ignore index state read errors */ });
-    } else if (session.plugin?.indexState?.files) {
-      indexedFiles = new Set(Object.keys(session.plugin.indexState.files));
-    }
-    return () => { active = false; };
-  });
-  const editingExistingPriority = $derived(
-    Boolean(priorityDraftNote) && (
-      state.notePriorities.some(item => item.path === priorityDraftNote) ||
-      messagePriorities.some(item => item.path === priorityDraftNote)
-    )
-  );
-  function editPriorityChip(item, scope) {
-    priorityDraftNote = item.path;
-    priorityDraftMode = item.mode;
-    priorityDraftScope = scope;
-    priorityPickerOpen = true;
-  }
-  function addPrioritySelection(path = priorityDraftNote) {
-    if (!path) return;
-    if (priorityDraftScope === "chat") {
-      removeMessagePriority(path);
-      session.setNotePriority(path, priorityDraftMode);
-    } else {
-      if (state.notePriorities.some(item => item.path === path)) session.setNotePriority(path, "normal");
-      messagePriorities = [...messagePriorities.filter(item => item.path !== path), { path, mode: priorityDraftMode }];
-    }
-    priorityDraftNote = "";
-  }
-  function removeMessagePriority(path) {
-    messagePriorities = messagePriorities.filter(item => item.path !== path);
-  }
   async function submit() {
     const text = draft;
     const selected = attachments.slice();
@@ -281,24 +231,6 @@
     }
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
   }
-  // Assistant replies are Markdown; render them with Obsidian so links, code and lists match the vault theme.
-  // Remote media in a reply stays a placeholder until the user reviews and approves loading it (see remote-media.js).
-  const mediaGate = $derived(remoteMediaGate(session.plugin, session, app));
-  function markdown(text) {
-    return node => {
-      let active = true;
-      if (!MarkdownRenderer || !MarkdownRenderer.render) { node.textContent = text; return; }
-      renderGatedMarkdown(node, text, (source, staging) => {
-        if (!active) return Promise.resolve();
-        return MarkdownRenderer.render(app, source, staging, "", owner);
-      }, { ...mediaGate, isCurrent: () => active }).catch(() => { if (active) node.textContent = text; });
-      return () => { active = false; };
-    };
-  }
-  async function copy(text, index) {
-    try { await navigator.clipboard.writeText(text); copied = index; setTimeout(() => { if (copied === index) copied = -1; }, 1200); }
-    catch (_) { /* clipboard unavailable */ }
-  }
   async function branch(turnId = null) {
     if (branching) return;
     branching = true;
@@ -333,19 +265,6 @@
   function privacyNoticeLabel() {
     return privacyNoticeMode === "visible" ? "Privacy notices: visible"
       : privacyNoticeMode === "collapsed" ? "Privacy notices: collapsed" : "Privacy notices: hidden";
-  }
-  // Obsidian styles a global .notice class (toast margins), so the transcript uses its own name.
-  const cssRole = (role) => (role === "notice" ? "chat-notice" : role);
-
-  function isToolCallNotice(message) {
-    return message?.role === "notice" && typeof message.content === "string" && /^Tool\s+/.test(message.content);
-  }
-  function toolStatusLabel(status) {
-    if (status === "success") return "Succeeded";
-    if (status === "failed") return "Failed";
-    if (status === "denied") return "Not run";
-    if (status === "running") return "Running";
-    return "Status unknown";
   }
   function contextLabel(usage) {
     if (!usage.requests) return "No completed chat request";
@@ -423,7 +342,7 @@
     <NoteDefaultsPanel
       summary={state.noteDefaultsSummary}
       bind:open={noteDefaultsOpen}
-      onToggle={() => { toolActionsOpen = false; state = snapshot(); }}
+      onToggle={() => { toolActionsOpen = false; state = snapshot({ includeVaultFiles: !noteDefaultsOpen }); }}
       onSetNotePiiAction={(path, ruleId, action) => session.setNotePiiAction(path, ruleId, action)}
       onSetAllNotePiiActions={(path, action) => session.setAllNotePiiActions(path, action)}
       onResetNotePiiAction={(ruleId, path) => session.resetNotePiiAction(ruleId, path)}
@@ -432,109 +351,19 @@
     />
     <div class="subpanels-footer">Chat</div>
 
-    <div class="transcript" bind:this={scroller} aria-live="polite">
-    {#if !state.transcript.length}
-      <div class="empty">
-        <div class="empty-icon" aria-hidden="true" {@attach icon("message-circle")}></div>
-        <p><strong>Ask about your vault</strong></p>
-        <p class="muted">Answers use the context source selected below. Press Enter to send, Shift+Enter for a new line.</p>
-      </div>
-    {/if}
-    {#each state.transcript as message, i (i)}
-      {#if isToolCallNotice(message)}
-        {#if toolActivityMode !== "hidden"}
-          {const tool = $derived(toolNoticeDetails(message.content))}
-          <details class="tool-activity" open={toolActivityMode === "visible"}>
-            <summary>
-              {#if tool.argument}<span class="tool-argument" title={tool.argument}>{compactToolArgument(tool.argument)}</span>{/if}
-              <span>Tool call: {tool.name}</span>
-              <span class="tool-status {message.toolStatus || 'unknown'}">{toolStatusLabel(message.toolStatus)}</span>
-            </summary>
-            <div class="tool-decision">
-              {#if tool.argument}<div class="tool-input"><strong>Input:</strong> {tool.argument}</div>{/if}
-              <div><strong>Approval:</strong> {tool.approval}</div>
-              {#if tool.scope}<div><strong>Scope:</strong> {tool.scope}</div>{/if}
-            </div>
-          </details>
-        {/if}
-      {:else if isPrivacyNotice(message)}
-        {#if privacyNoticeMode !== "hidden"}
-          <details class="tool-activity privacy-notice" open={privacyNoticeMode === "visible"}>
-            <summary>
-              <span class="tool-argument" title={message.content}>{compactToolArgument(message.content)}</span>
-              <span>Privacy notice</span>
-            </summary>
-            <div class="tool-decision">{message.content}</div>
-          </details>
-        {/if}
-      {:else}
-      <div class="row {cssRole(message.role)}">
-        <div class="bubble {cssRole(message.role)}">
-          {#if message.role === "assistant"}
-            <div class="md" {@attach markdown(message.content)}></div>
-          {:else}
-            <div class="plain">{message.content}</div>
-          {/if}
-        </div>
-        {#if message.role === "assistant"}
-          <div class="row-actions">
-            <button class="copy" onclick={() => copy(message.content, i)}>{copied === i ? "Copied" : "Copy"}</button>
-            {#if message.turnId}
-              <button class="copy" disabled={branching || state.busy || state.queue.length || state.loading || state.storageError}
-                aria-label="Branch from this response" onclick={() => branch(message.turnId)}>Branch</button>
-            {/if}
-          </div>
-          {#if message.reasoning}
-            <details class="sent-payload">
-              <summary>Reasoning</summary>
-              <pre class="plain sent-message-body reasoning-body">{message.reasoning}</pre>
-            </details>
-          {/if}
-          {#if message.sentRequests?.length}
-            <SentRequests requests={message.sentRequests} />
-          {/if}
-          {#if message.priorityTrace}
-            {const pt = $derived(message.priorityTrace)}
-            <details class="sent-payload">
-              <summary>Pins &amp; priorities ({new Set([...pt.pinnedPaths, ...pt.priorityPaths, ...pt.chatNotes.map(n => n.path)]).size})</summary>
-              <div class="sent-message-body priority-trace-body">
-                {#if pt.pinnedPaths.length}
-                  <div><strong>Pinned (turn):</strong> {pt.pinnedPaths.join(", ")}</div>
-                {/if}
-                {#if pt.priorityPaths.length}
-                  <div><strong>High priority (turn):</strong> {pt.priorityPaths.join(", ")}</div>
-                {/if}
-                {#if pt.chatNotes.length}
-                  <div><strong>Chat state at end:</strong> {pt.chatNotes.map(n => `${n.mode === "pin" ? "Pin" : "High"}: ${n.path}`).join(", ")}</div>
-                {/if}
-              </div>
-            </details>
-          {/if}
-        {/if}
-      </div>
-      {/if}
-    {/each}
-    {#if state.busy}
-      {#if state.streamingReasoning}
-        <div class="row assistant">
-          <details class="sent-payload" open>
-            <summary>Reasoning…</summary>
-            <pre class="plain sent-message-body reasoning-body">{state.streamingReasoning}</pre>
-          </details>
-        </div>
-      {/if}
-      {#if state.streamingContent}
-        <div class="row assistant"><div class="bubble assistant"><div class="plain">{state.streamingContent}</div></div></div>
-      {:else}
-        <div class="row assistant"><div class="bubble assistant typing" aria-label="Thinking"><span></span><span></span><span></span></div></div>
-      {/if}
-    {/if}
-    {#if state.toolActivity && toolActivityMode === "visible"}
-      <div class="row chat-notice"><div class="bubble chat-notice">{state.toolActivity}</div></div>
-    {:else if state.toolActivity && toolActivityMode === "collapsed"}
-      <details class="tool-activity"><summary>Tool activity</summary><div>{state.toolActivity}</div></details>
-    {/if}
-  </div>
+    <ChatTranscript
+      chatState={state}
+      {session}
+      {app}
+      {owner}
+      {streamingReasoning}
+      {streamingContent}
+      {toolActivityMode}
+      {privacyNoticeMode}
+      {branching}
+      onBranch={branch}
+      bind:scroller
+    />
 
   {#if state.storageError}
     <section class="queue storage-error" role="alert">
@@ -565,44 +394,7 @@
     {/key}
   {/if}
   {#if state.queue.length}
-    <section class={["queue", { collapsed: queueCollapsed }]} aria-label="Chat queue">
-      <button type="button" class="queue-toggle" aria-expanded={!queueCollapsed} onclick={() => queueCollapsed = !queueCollapsed}>
-        <span class="queue-caret" aria-hidden="true">{queueCollapsed ? "▸" : "▾"}</span>
-        <strong>Message queue</strong>
-        <span class="queue-count">{state.queue.length}{#if queueFailedCount} · <span class="queue-failed">{queueFailedCount} failed</span>{/if}</span>
-      </button>
-      {#if !queueCollapsed}
-      {#each state.queue as job (job.id)}
-        <div class="queue-item">
-          <div class="queue-text">
-            <div class="queue-head">
-              <strong>{job.status}</strong>{#if job.skill}<span class="queue-skill">· {job.skill.name}</span>{/if}
-              <span class="queue-note" title={job.activeNotePath || "No active note"}>- Active note: {job.activeNotePath || "None"}</span>
-              <span class="queue-embeddings">· Vault embeddings: {usesVault(job.contextMode) ? "On" : "Off"}</span>
-            </div>
-            <div class="plain">{job.question}</div>
-            {#if job.error}<div class="queue-error">{job.error}</div>{/if}
-          </div>
-          <div class="queue-actions">
-            {#if job.status === "failed"}
-              <button class="queue-icon retry" aria-label="Retry message" title="Retry" disabled={state.storageError} onclick={() => session.retryJob(job.id)}>
-                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M21 12a9 9 0 1 1-3-6.7L21 8" /><path d="M21 3v5h-5" />
-                </svg>
-              </button>
-            {/if}
-            {#if job.status !== "running"}
-              <button class="queue-icon remove" aria-label="Remove message from queue" title="Remove" disabled={state.storageError} onclick={() => session.removeJob(job.id)}>
-                <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M18 6 6 18M6 6l12 12" />
-                </svg>
-              </button>
-            {/if}
-          </div>
-        </div>
-      {/each}
-      {/if}
-    </section>
+    <ChatQueue queue={state.queue} storageError={state.storageError} {session} />
   {/if}
 
   <footer>
@@ -674,83 +466,15 @@
       {#if attachments.length}
         <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
       {/if}
-      {#if messagePriorities.length || state.notePriorities.length}
-        <div class="priority-chips" aria-label="Prioritized and pinned notes">
-          {#each state.notePriorities as item (`chat:${item.path}`)}
-            <span class={["priority-chip", "chat", { pin: item.mode === "pin", unindexed: unindexedSet.has(item.path) }]}>
-              <button type="button" class="priority-chip-edit"
-                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} chat note: {item.path}{unindexedSet.has(item.path) ? ' (not indexed)' : ''}"
-                onclick={() => editPriorityChip(item, "chat")}>
-                <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
-                <span class={["priority-path", { long: item.path.length > 10 }]}><span class="priority-path-text">{item.path}</span></span>
-                <span class="priority-scope">chat</span>
-              </button>
-              <button type="button" class="priority-remove" aria-label="Remove chat priority for {item.path}" onclick={() => session.setNotePriority(item.path, "normal")}>×</button>
-            </span>
-          {/each}
-          {#each messagePriorities as item (`msg:${item.path}`)}
-            <span class={["priority-chip", { pin: item.mode === "pin", unindexed: unindexedSet.has(item.path) }]}>
-              <button type="button" class="priority-chip-edit"
-                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} message note: {item.path}{unindexedSet.has(item.path) ? ' (not indexed)' : ''}"
-                onclick={() => editPriorityChip(item, "message")}>
-                <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
-                <span class={["priority-path", { long: item.path.length > 10 }]}><span class="priority-path-text">{item.path}</span></span>
-              </button>
-              <button type="button" class="priority-remove" aria-label="Remove message priority for {item.path}" onclick={() => removeMessagePriority(item.path)}>×</button>
-            </span>
-          {/each}
-        </div>
-        {#if !priorityPickerOpen && (vaultEmbeddingsDisabled || unindexedPriorityPaths.length)}
-          <div class="priority-warning" role="status">
-            {#if vaultEmbeddingsDisabled}
-              Vault embeddings are off — pins and priorities won't apply until enabled.
-            {:else}
-              Not indexed: {unindexedPriorityPaths.join(", ")}.
-            {/if}
-          </div>
-        {/if}
-      {/if}
-      {#if priorityPickerOpen}
-        <div class="priority-panel" aria-label="Prioritize or pin notes">
-          <div class="priority-panel-header">
-            <div class="priority-panel-heading">
-              <strong>Prioritize or pin notes</strong>
-              <span class="priority-panel-sub">Uses adjusted embeddings search automatically.</span>
-            </div>
-            <button type="button" class="priority-close" aria-label="Close note priority panel" onclick={() => priorityPickerOpen = false}>×</button>
-          </div>
-          <NotePicker notes={availableVaultNotes} activeNotePath={app?.workspace?.getActiveFile?.()?.path || ""}
-            selected={priorityDraftNote} listId="{tooltipId}-priority-notes" onselect={path => { priorityDraftNote = path; }} />
-          {#if vaultEmbeddingsDisabled}
-            <div class="priority-warning" role="status">
-              Vault embeddings are off for this message — pins and priorities won't apply until you enable Vault embeddings.
-            </div>
-          {/if}
-          {#if unindexedDraft}
-            <div class="priority-warning" role="status">
-              Selected note is not yet indexed in embeddings.
-            </div>
-          {:else if unindexedPriorityPaths.length}
-            <div class="priority-warning" role="status">
-              Not yet indexed: {unindexedPriorityPaths.join(", ")}. Index these notes for pins/priorities to take effect.
-            </div>
-          {/if}
-          <div class="priority-controls">
-            <select aria-label="Priority level" bind:value={priorityDraftMode}>
-              <option value="high">High priority (boost)</option>
-              <option value="pin">Pin (include excerpt)</option>
-            </select>
-            <select aria-label="Priority scope" bind:value={priorityDraftScope}>
-              <option value="message">This message</option>
-              <option value="chat">This chat</option>
-            </select>
-            <button type="button" class="priority-add" disabled={!priorityDraftNote} onclick={() => addPrioritySelection()}>{editingExistingPriority ? "Update" : "Add"}</button>
-            {#if state.notePriorities.length}
-              <button type="button" class="priority-clear" onclick={() => session.clearNotePriorities()}>Clear chat</button>
-            {/if}
-          </div>
-        </div>
-      {/if}
+      <NotePriorityControls
+        {app}
+        {session}
+        notePriorities={state.notePriorities}
+        contextMode={state.contextMode}
+        listId="{tooltipId}-priority-notes"
+        bind:open={priorityPickerOpen}
+        bind:messagePriorities
+      />
       <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <div class="chips">
@@ -835,48 +559,14 @@
   .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 1px; margin: 0 4px; }
   .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 1px 6px; line-height: 1.25;
     color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); cursor: pointer; }
-  .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small));
-    border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
-  .tool-activity summary { cursor: pointer; overflow-wrap: anywhere; }
-  .tool-status { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--background-modifier-border); border-radius: 999px; }
-  .tool-status.success { color: var(--llms-text-success); }
-  .tool-status.failed, .tool-status.denied { color: var(--llms-text-error); }
-  .tool-argument { float: right; max-width: calc(100% - 8px); margin-left: 8px; color: var(--text-muted); }
-  .tool-input { white-space: pre-wrap; }
-  .tool-decision { padding: 4px 0 0 16px; overflow-wrap: anywhere; }
 
-  .transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 4px;
-    font-size: var(--llms-font-medium, var(--font-ui-medium)); }
-  .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
-  .empty p { margin: 4px 0; }
-  .empty-icon { display: inline-flex; justify-content: center; opacity: 0.7; }
-  .empty-icon :global(svg) { width: calc(32px * var(--llms-panel-text-scale, 1)); height: calc(32px * var(--llms-panel-text-scale, 1)); }
   .chat :global(.muted) { color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small)); }
-  .row { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
-  .row.user { align-items: flex-end; }
-  .row.assistant, .row.error { align-items: flex-start; }
-  .row.chat-notice { align-items: center; }
-  .bubble { max-width: 94%; padding: 8px 12px; border-radius: 14px; line-height: 1.5; user-select: text; overflow-wrap: anywhere; }
-  .bubble.user { background: var(--llms-accent-fill); color: var(--text-on-accent); border-bottom-right-radius: 4px; }
-  .bubble.assistant { background: var(--background-secondary); border-bottom-left-radius: 4px; }
-  .bubble.error { background: var(--llms-error-fill); color: var(--text-on-accent); border-bottom-left-radius: 4px; }
-  .bubble.chat-notice { color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small)); }
-  .tool-activity.privacy-notice { background: var(--background-secondary); }
-  .bubble.chat-notice { background: var(--llms-surface-sunken); border-radius: 8px; padding: 4px 10px; }
   .chat :global(.plain) { white-space: pre-wrap; }
-  .md > :global(:first-child) { margin-top: 0; }
-  .md > :global(:last-child) { margin-bottom: 0; }
-  .md :global(pre) { overflow-x: auto; }
-  .row-actions { display: flex; align-items: center; gap: 6px; }
-  .copy { background: transparent; box-shadow: none; border: none; height: auto; padding: 0 6px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); color: var(--text-muted); cursor: pointer; opacity: 0; transition: opacity 0.15s; }
-  .row:hover .copy, .copy:focus-visible { opacity: 1; }
   .chat :global(.sent-payload) { max-width: 94%; margin-top: 2px; padding: 4px 8px; border: 1px solid var(--background-modifier-border);
     border-radius: 8px; background: var(--background-primary); color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
   .chat :global(.sent-payload > summary) { cursor: pointer; }
   .chat :global(.sent-message-body) { margin: 4px 0 0; max-height: 16em; overflow: auto; overflow-wrap: anywhere; user-select: text;
     font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .reasoning-body { max-height: 8em; }
-  .priority-trace-body { display: flex; flex-direction: column; gap: 3px; white-space: normal; overflow-wrap: anywhere; }
   .chat :global(.queue > .decision-buttons) { margin-top: 8px; }
   .chat :global(.decision-buttons) { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
   /* Shared with the prompt and inspector components, so these reach into them but stay scoped to this panel. */
@@ -887,32 +577,10 @@
   .chat :global(.decision-buttons button.warn:hover) { background: color-mix(in srgb, var(--color-orange) 24%, transparent); }
   .chat :global(.decision-buttons button.allow:hover) { background: color-mix(in srgb, var(--color-green) 24%, transparent); }
   .chat :global(.decision-buttons button.deny:hover) { background: color-mix(in srgb, var(--color-red) 24%, transparent); }
-  .typing { display: flex; gap: 4px; padding: 12px 14px; }
-  .typing span { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); animation: bounce 1.2s infinite ease-in-out; }
-  .typing span:nth-child(2) { animation-delay: 0.15s; }
-  .typing span:nth-child(3) { animation-delay: 0.3s; }
 
   .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--llms-surface-sunken); font-size: var(--llms-font-small, var(--font-ui-small)); }
   .chat :global(.queue.collapsed) { padding: 4px 8px; overflow: visible; }
-  .queue-toggle { display: flex; align-items: center; gap: 6px; width: 100%; height: auto; padding: 2px 0; border: 0;
-    background: transparent; box-shadow: none; color: var(--text-normal); text-align: left; cursor: pointer;
-    font-size: var(--llms-font-small, var(--font-ui-small)); }
-  .queue-toggle:hover { color: var(--llms-text-accent); }
-  .queue-caret { flex: none; color: var(--text-muted); width: 12px; text-align: center; }
-  .queue-count { margin-left: auto; color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .queue-failed { color: var(--llms-text-error); font-weight: var(--font-semibold); }
-  .queue-item { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
-  .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .queue-actions { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
-  .queue-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; }
-  .queue-icon.retry { --tone: var(--text-accent); }
-  .queue-icon.remove { --tone: var(--color-red); }
-  .queue-icon.retry, .queue-icon.remove { color: color-mix(in srgb, var(--tone) var(--llms-tone-strength), var(--text-normal)); background: color-mix(in srgb, var(--tone) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tone) 45%, transparent); }
-  .queue-icon.retry:hover:not(:disabled), .queue-icon.remove:hover:not(:disabled) { background: color-mix(in srgb, var(--tone) 24%, transparent); }
-  .queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; min-width: 0; }
-  .queue-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
-  .queue-embeddings { color: var(--text-muted); }
-  .queue-error, .storage-error { color: var(--llms-text-error); }
+  .storage-error { color: var(--llms-text-error); }
 
   footer { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--background-modifier-border); }
   .usage-tracker { position: relative; display: flex; align-items: center; gap: 6px; }
@@ -969,59 +637,8 @@
   .priority-toggle.active { color: var(--llms-text-accent); border: 1px solid color-mix(in srgb, var(--interactive-accent) 55%, transparent); }
   .priority-count { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px;
     border-radius: 999px; background: var(--llms-accent-fill); color: var(--text-on-accent); font-size: 0.85em; font-weight: var(--font-semibold); line-height: 1; }
-  .priority-chips { flex: none; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 6px;
-    padding: 6px; border-radius: 8px; background: var(--background-secondary);
-    max-height: 96px; overflow-y: auto; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-chip { display: inline-flex; flex-direction: row; align-items: center; align-self: flex-start; gap: 2px; height: 24px;
-    max-width: 100%; padding: 0 4px 0 3px; border-radius: 999px; border: 1px solid var(--background-modifier-border);
-    background: var(--background-primary); box-shadow: var(--shadow-s); line-height: 1.2; box-sizing: border-box; }
-  .priority-chip.chat { border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border)); }
-  .priority-chip.unindexed { border-color: color-mix(in srgb, var(--color-orange) 70%, var(--background-modifier-border)); }
-  .priority-warning { flex: none; padding: 4px 8px; border-radius: 6px; font-size: var(--llms-font-smaller, var(--font-ui-smaller));
-    color: var(--llms-text-warning); background: color-mix(in srgb, var(--color-orange) 12%, transparent);
-    border: 1px solid color-mix(in srgb, var(--color-orange) 38%, transparent); overflow-wrap: anywhere; }
-  .priority-chip-edit { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; height: 20px;
-    padding: 0 4px; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: inherit; font-size: inherit;
-    line-height: inherit; cursor: pointer; }
-  .priority-chip-edit:hover { background: var(--background-modifier-hover); }
-  .priority-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 0.88em; font-weight: var(--font-semibold);
-    background: color-mix(in srgb, var(--interactive-accent) 16%, transparent); color: var(--llms-text-accent); }
-  .priority-chip.pin .priority-badge { background: color-mix(in srgb, var(--color-green) 16%, transparent); color: var(--llms-text-success); }
-  .priority-path { flex: 0 1 auto; max-width: 10ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
-  .priority-path-text { display: inline-block; white-space: nowrap; }
-  .priority-chip:hover .priority-path.long,
-  .priority-chip:focus-within .priority-path.long { text-overflow: clip; }
-  .priority-chip:hover .priority-path.long .priority-path-text,
-  .priority-chip:focus-within .priority-path.long .priority-path-text { animation: priority-marquee 5s linear infinite alternate; }
-  .priority-scope { flex: none; color: var(--text-muted); font-size: 0.88em; }
-  .priority-remove { flex: none; width: auto; height: 18px; min-width: 18px; padding: 0 4px; border: 0; border-radius: 999px;
-    background: transparent; box-shadow: none; color: var(--text-muted); line-height: 1; cursor: pointer; }
-  .priority-remove:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-  .priority-panel { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 8px;
-    border: 1px solid var(--background-modifier-border); background: var(--background-secondary); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-  .priority-panel-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-  .priority-panel-heading strong { font-size: var(--llms-font-small, var(--font-ui-small)); color: var(--text-normal); }
-  .priority-panel-sub { color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-close { flex: none; width: auto; height: 22px; min-width: 22px; padding: 0 6px; border: 0; border-radius: 6px;
-    background: transparent; box-shadow: none; color: var(--text-muted); line-height: 1; cursor: pointer; }
-  .priority-close:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
-  .priority-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .priority-controls select { flex: 1 1 110px; min-width: 0; height: 28px; padding: 0 24px 0 8px; border-radius: 6px;
-    font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-controls button { flex: none; height: 28px; padding: 0 10px; border-radius: 6px;
-    font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-add { background: var(--llms-accent-fill); color: var(--text-on-accent); }
-  .priority-add:disabled { opacity: 0.45; }
-  .priority-clear { background: transparent; box-shadow: none; color: var(--text-muted); }
-  .priority-clear:hover { background: var(--background-modifier-hover); color: var(--llms-text-error); }
   .send { background: var(--llms-accent-fill); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }
 
   @keyframes pulse { 50% { opacity: 0.35; } }
-  @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-4px); opacity: 1; } }
-  @keyframes priority-marquee {
-    0%, 15% { transform: translateX(0); }
-    85%, 100% { transform: translateX(calc(10ch - 100%)); }
-  }
 </style>

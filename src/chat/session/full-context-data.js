@@ -2,6 +2,7 @@ const { invalidState } = require("./chat-queue-store");
 const { CONTEXT_MODES } = require("./context-mode");
 
 const FULL_CONTEXT_FORMAT = "llms-for-vaults-full-context";
+const VALID_JOB_ID = /^[a-z0-9-]+$/;
 
 function fullContextData(session, name) {
   const { queue, history, messages, transcript, summary, usage, notePiiActions, noteAllowStamps,
@@ -42,11 +43,19 @@ function parseFullContext(data) {
           [request.toolNames, request.unredactedPaths, request.redactedPaths].every(value =>
             value === undefined || (Array.isArray(value) && value.every(item => typeof item === "string")))) &&
         typeof trace.reasoning === "string") ||
-      !data.state || invalidState(data.state)) {
+      !data.state || invalidState(data.state) ||
+      !data.state.queue.every(job => VALID_JOB_ID.test(job.id))) {
     throw new Error("Invalid or unsupported full-context archive.");
   }
   const state = {
-    queue: data.state.queue.map(job => ({ ...job, status: "failed", error: "Imported job; retry manually." })),
+    queue: data.state.queue.map(({ pendingResult, ...job }) => ({
+      ...job,
+      skill: null,
+      status: "failed",
+      error: job.skill !== null || pendingResult !== undefined
+        ? "Imported job; retry manually (skill/pending result removed)."
+        : "Imported job; retry manually."
+    })),
     history: data.state.history,
     messages: data.state.messages,
     transcript: data.state.transcript,

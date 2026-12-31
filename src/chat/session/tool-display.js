@@ -1,9 +1,10 @@
 const { EXTERNAL_ARGS_BYTE_LIMIT } = require("../../shared/constants");
+const encoder = new TextEncoder();
 
 function displayExternalArgs(args) {
   try {
     const json = JSON.stringify(args);
-    return typeof json === "string" && new TextEncoder().encode(json).length <= EXTERNAL_ARGS_BYTE_LIMIT ? json : null;
+    return typeof json === "string" && encoder.encode(json).length <= EXTERNAL_ARGS_BYTE_LIMIT ? json : null;
   } catch (_) {
     return null;
   }

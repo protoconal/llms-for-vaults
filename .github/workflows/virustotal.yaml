@@ -21,12 +21,13 @@ on:
       - published
       - released
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
   virustotal:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: VirusTotal Scan
         uses: crazy-max/ghaction-virustotal@f1336121fcf007c1be06694d681d6ed959ed2ac4 # v5

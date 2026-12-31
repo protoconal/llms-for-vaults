@@ -476,7 +476,7 @@ test("privacy redaction and sent-request traces work without persisting sensitiv
   assert.equal([...files.values()].some(content => /secret@example\.com|sentRequests/.test(String(content))), false);
 });
 
-test("default actions remember per-note privacy choices and session/global tool policies", async () => {
+test("default actions remember per-note privacy choices and session tool policies", async () => {
   const { session } = setup(async () => "unused");
   await session.ready;
   let saved = 0;
@@ -504,8 +504,8 @@ test("default actions remember per-note privacy choices and session/global tool 
   await until(() => !!session.pendingPermission);
   session.decideToolPermission(false, "global");
   assert.equal(await globalTool, false);
-  assert.equal(saved, 1);
-  assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "deny");
+  assert.equal(saved, 0);
+  assert.equal(session.plugin.settings.toolPolicies.vault_read_file, "ask");
 
   let stat = { mtime: 100, size: 50 };
   session.plugin.app.vault.getAbstractFileByPath = path => path === "pii test.md" ? { path, stat } : null;

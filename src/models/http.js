@@ -160,34 +160,54 @@ function nodeRequest(transport, { url, method, headers, body, signal }) {
     const client = target.protocol === "https:" ? transport.https : transport.http;
     const requestHeaders = { ...headers, "Accept-Encoding": "gzip, deflate, br",
       ...(body !== undefined && { "Content-Length": Buffer.byteLength(body) }) };
+    let settled = false;
+    const fail = error => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
     const request = client.request(target, { method, headers: requestHeaders, signal }, response => {
       const status = response.statusCode;
       if (status >= 300 && status < 400 && response.headers.location) {
         response.resume();
         let destination = "another location";
         try { destination = new URL(response.headers.location, target).origin; } catch (_) { /* unparsable Location */ }
-        reject(new Error(`Refused HTTP ${status} redirect to ${destination}; set the endpoint to the final URL instead.`));
+        fail(new Error(`Refused HTTP ${status} redirect to ${destination}; set the endpoint to the final URL instead.`));
         return;
       }
       const chunks = [];
       let size = 0;
       const stream = decoded(response, transport.zlib);
+      const abort = error => {
+        if (settled) return;
+        settled = true;
+        if (stream !== response) {
+          response.unpipe(stream);
+          stream.destroy();
+        }
+        response.destroy();
+        request.destroy();
+        reject(error);
+      };
+      if (stream !== response) response.on("error", abort);
       stream.on("data", chunk => {
+        if (settled) return;
         size += chunk.length;
         if (size > MAX_RESPONSE_BYTES) {
-          request.destroy();
-          reject(new Error(`Response exceeded ${MAX_RESPONSE_BYTES} bytes.`));
+          abort(new Error(`Response exceeded ${MAX_RESPONSE_BYTES} bytes.`));
           return;
         }
         chunks.push(chunk);
       });
-      stream.on("error", reject);
+      stream.on("error", abort);
       stream.on("end", () => {
+        if (settled) return;
+        settled = true;
         const text = Buffer.concat(chunks).toString("utf8");
         resolve({ status, text, get json() { return JSON.parse(text); } });
       });
     });
-    request.on("error", reject);
+    request.on("error", fail);
     request.end(body);
   });
 }
@@ -243,7 +263,7 @@ async function jsonRequest(url, method = "GET", body, key = "", options = {}) {
 
 function isOpenRouter(base) {
   const url = new URL(base);
-  return (url.protocol === "https:" || url.protocol === "http:") &&
+  return url.protocol === "https:" &&
     (url.hostname === "openrouter.ai" || url.hostname.endsWith(".openrouter.ai"));
 }
 

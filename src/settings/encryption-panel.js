@@ -2,7 +2,7 @@
 // password, remembering the key on this device and the optional password file. See vault-crypto.js.
 const { Modal, Notice, Setting } = require("obsidian");
 const { secureStorageAvailable } = require("./secrets");
-const { keyFileError, vaultFields } = require("./vault-crypto");
+const { generatePassword, keyFileError, vaultFields } = require("./vault-crypto");
 const { t } = require("../shared/i18n");
 
 // Asks for a password (twice with `confirm`), optionally offers the password file (`keyFile`), and with
@@ -87,7 +87,7 @@ class PasswordModal extends Modal {
     if (this.mode === "keyfile") {
       try {
         const existing = await this.keyFile?.();
-        const password = existing && !existing.startsWith("llms-key-v1:") ? existing : generateKeyFileSecret();
+        const password = existing && !existing.startsWith("llms-key-v1:") ? existing : generatePassword();
         await this.finish(password, { saveKeyFile: true, keyFileOnly: true });
       } catch (error) { this.showError(error); }
       return;
@@ -111,13 +111,6 @@ class PasswordModal extends Modal {
     this.contentEl.empty();
     if (!this.submitted) this.onDismiss?.();
   }
-}
-
-function generateKeyFileSecret() {
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(32));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 
 class ConfirmModal extends Modal {

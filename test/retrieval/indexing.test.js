@@ -81,15 +81,76 @@ test("index batches long notes and preserves chunk order", async () => {
   for (const count of [512, 755]) {
     const text = Array.from({ length: count }, (_, i) => String(i).padEnd(1500, "x")).join("");
     const batches = [];
-    let stored;
+    const upsertBatches = [];
+    const stored = { chunks: [], vectors: [] };
     const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "long.md" }], cachedRead: async () => text },
       { embed: async texts => { batches.push(texts.length); return texts.map(t => [parseInt(t, 10)]); } },
-      { list: async () => [], upsert: async (chunks, vectors) => { stored = { chunks, vectors }; }, delete: async () => {} });
+      { list: async () => [], upsert: async (chunks, vectors) => {
+        upsertBatches.push(chunks.length);
+        stored.chunks.push(...chunks);
+        stored.vectors.push(...vectors);
+      }, delete: async () => {} });
     await kb.index();
-    assert.deepEqual(batches, count === 512 ? [512] : [512, 243]);
+    const expected = count === 512 ? [512] : [512, 243];
+    assert.deepEqual(batches, expected);
+    assert.deepEqual(upsertBatches, expected);
     assert.equal(stored.chunks.length, count);
     assert.deepEqual(stored.vectors.map(v => v[0]), Array.from({ length: count }, (_, i) => i));
   }
+});
+
+test("index splits large vector upserts by estimated byte size", async () => {
+  const count = 40;
+  const dims = 6000;
+  const text = Array.from({ length: count }, (_, i) => String(i).padEnd(1500, "x")).join("");
+  const upsertBatches = [];
+  const kb = new KnowledgeBase({ getMarkdownFiles: () => [{ path: "wide.md" }], cachedRead: async () => text },
+    { embed: async texts => texts.map(t => { const v = Array(dims).fill(0); v[0] = parseInt(t, 10); return v; }) },
+    { list: async () => [], upsert: async (chunks, vectors) => { upsertBatches.push({ count: chunks.length, first: vectors[0][0] }); }, delete: async () => {} });
+  await kb.index();
+  assert.ok(upsertBatches.length > 1, "expected multiple byte-capped upsert batches");
+  assert.equal(upsertBatches.reduce((sum, batch) => sum + batch.count, 0), count);
+  assert.equal(upsertBatches[0].first, 0);
+  assert.equal(upsertBatches[1].first, upsertBatches[0].count);
+});
+
+test("knowledge cache ignores unrelated settings and invalidates on retrieval-relevant changes", () => {
+  const plugin = new LLMPlugin();
+  plugin.manifest = { id: "llms-for-vaults", version: "1.0.0" };
+  plugin.app = { vault: { configDir: ".obsidian", adapter: {} } };
+  plugin.settings = {
+    ...DEFAULTS,
+    vectorStore: "local",
+    collection: "notes",
+    panelTextSize: 100,
+    chatKey: "old-chat-key",
+    mcpServers: [{ id: "srv" }],
+    piiRules: [{ id: "r1", name: "Rule 1", pattern: "foo", targets: ["all_vault_content"] }]
+  };
+  const first = plugin.knowledge();
+  plugin.settings.panelTextSize = 120;
+  plugin.settings.chatKey = "new-chat-key";
+  plugin.settings.chromaVaultToken = "ignored-for-local";
+  plugin.settings.mcpServers = [{ id: "srv", circular: null }];
+  plugin.settings.mcpServers[0].circular = plugin.settings.mcpServers[0];
+  assert.equal(plugin.knowledge(), first);
+
+  plugin.settings.collection = "other";
+  const second = plugin.knowledge();
+  assert.notEqual(second, first);
+
+  plugin.settings.embeddingKey = "new-embed-key";
+  const third = plugin.knowledge();
+  assert.notEqual(third, second);
+
+  plugin.settings.piiRules = [{ id: "r1", name: "Rule 1", pattern: "bar", targets: ["all_vault_content"] }];
+  const fourth = plugin.knowledge();
+  assert.notEqual(fourth, third);
+
+  plugin.settings.vectorStore = "chroma";
+  const fifth = plugin.knowledge();
+  plugin.settings.chromaVaultToken = "updated-chroma-token";
+  assert.notEqual(plugin.knowledge(), fifth);
 });
 
 test("a later embedding batch failure leaves the existing note and fingerprint unchanged", async () => {

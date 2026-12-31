@@ -1,3 +1,4 @@
+const { randomUUID } = require("node:crypto");
 const { Modal, Setting, Notice } = require("obsidian");
 const { ALL_VAULT_CONTENT, exportPiiRules, importPiiRules, validatePiiRules } = require("../policy/pii-rules");
 const { ruleColor, sanitizeRuleColors } = require("./rule-colors");
@@ -245,7 +246,7 @@ function privacyPanel(el, plugin, { app, redraw }) {
     }
     new Setting(patternsCard).setName(t("settings.privacy.addRuleName")).setDesc(t("settings.privacy.addRuleDesc"))
       .addButton(b => b.setButtonText(t("settings.privacy.addRuleButton")).onClick(async () => {
-        const id = `custom-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const id = `custom-${randomUUID()}`;
         plugin.settings.piiRules = [...readRules(), { id, name: t("settings.privacy.defaultRuleName"), pattern: "", targets: [ALL_VAULT_CONTENT] }];
         await plugin.saveSettings();
         redraw();

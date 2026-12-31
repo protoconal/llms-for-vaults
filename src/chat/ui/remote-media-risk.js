@@ -104,26 +104,32 @@ function privacyMatches(text, rules) {
   return global.length ? summarizeSensitiveContent(findSensitiveContent([text], global)) : [];
 }
 
-// Returns { parts, signals, level, strippedLevel } for one remote URL.
+// Returns { parts, signals, level } for one remote URL (plus `strippedLevel` when requested).
 //   contextTexts  everything the model was given in this chat (notes, tool results, user messages), not its replies
 //   rules         validated privacy rules, applied to the decoded URL regardless of their targets
-function analyzeRemoteUrl(raw, { contextTexts = [], rules = [] } = {}) {
+function evaluateRemoteUrl(raw, { contextTexts = [], rules = [] } = {}, { includeStrippedLevel = false } = {}) {
   const parts = parseRemoteUrl(raw);
   const signals = [];
   const add = (level, kind, detail) => signals.push({ level, kind, detail });
+  let strippedLevelIndex = 0;
+  const recordStripped = level => {
+    strippedLevelIndex = Math.max(strippedLevelIndex, LEVELS.indexOf(level));
+  };
 
   const tokens = [];
-  const pushToken = (where, value) => {
-    for (const text of decodedVariants(value)) if (text.length >= MIN_OVERLAP) tokens.push({ where, text });
+  const pushToken = (where, value, kept = false) => {
+    for (const text of decodedVariants(value)) if (text.length >= MIN_OVERLAP) tokens.push({ where, text, kept });
   };
   parts.params.forEach(param => { pushToken(`query "${param.name}"`, param.value); pushToken("query name", param.name); });
   if (parts.fragment) pushToken("fragment", parts.fragment);
-  parts.segments.forEach(segment => pushToken("path", segment));
-  parts.subdomains.forEach(label => pushToken("subdomain", label));
+  parts.segments.forEach(segment => pushToken("path", segment, true));
+  parts.subdomains.forEach(label => pushToken("subdomain", label, true));
   for (const [index, text] of sharedText(tokens, contextTexts)) {
-    const { where } = tokens[index];
+    const { where, kept } = tokens[index];
     const strong = where !== "path" || text.length >= STRONG_PATH_OVERLAP;
-    add(strong ? "high" : "medium", "context", `${where} contains text from this chat: "${text}"`);
+    const signalLevel = strong ? "high" : "medium";
+    add(signalLevel, "context", `${where} contains text from this chat: "${text}"`);
+    if (kept) recordStripped(signalLevel);
   }
 
   const decodedText = [parts.href, ...tokens.map(token => token.text)].join("\n");
@@ -136,26 +142,46 @@ function analyzeRemoteUrl(raw, { contextTexts = [], rules = [] } = {}) {
   }
   if (parts.fragment && looksEncoded(parts.fragment)) add("medium", "encoded", "fragment looks encoded");
   for (const segment of parts.segments) {
-    if (looksEncoded(segment)) add("medium", "encoded", `path segment looks encoded (${segment.length} characters)`);
+    if (looksEncoded(segment)) {
+      add("medium", "encoded", `path segment looks encoded (${segment.length} characters)`);
+      recordStripped("medium");
+    }
   }
   if (parts.subdomains.length > 2 || parts.subdomains.some(label => label.length > 24)) {
     add("medium", "dns", "unusually long or deep subdomain; data can leak through the DNS lookup alone");
+    recordStripped("medium");
   }
-  const hostKnown = contextTexts.some(text => text.toLowerCase().includes(parts.hostname));
-  if ((parts.hasQuery || parts.fragment) && !hostKnown) {
-    add("medium", "host", `${parts.hostname} appears only in the reply, not in anything you or your notes provided`);
+  if (parts.hasQuery || parts.fragment) {
+    const hostKnown = contextTexts.some(text => text.toLowerCase().includes(parts.hostname));
+    if (!hostKnown) {
+      add("medium", "host", `${parts.hostname} appears only in the reply, not in anything you or your notes provided`);
+    }
   }
 
   const level = LEVELS[Math.max(0, ...signals.map(signal => LEVELS.indexOf(signal.level)))];
-  return { parts, signals, level };
+  if (!includeStrippedLevel) return { parts, signals, level };
+
+  // Reuse path/subdomain context matches already computed above instead of rescanning contextTexts for the stripped URL.
+  let strippedLevel = level;
+  if (parts.hasQuery || parts.fragment || parts.stripped !== parts.href) {
+    const strippedDecoded = [parts.stripped, ...tokens.filter(token => token.kept).map(token => token.text)].join("\n");
+    if (privacyMatches(strippedDecoded, rules).length) recordStripped("high");
+    strippedLevel = LEVELS[strippedLevelIndex];
+  }
+  return { parts, signals, level, strippedLevel };
+}
+
+function analyzeRemoteUrl(raw, options = {}) {
+  return evaluateRemoteUrl(raw, options);
 }
 
 // Analyses every URL of one media element. The element's level is the highest of its URLs; `strippedLevel` is what
 // remains after removing query strings and fragments, which decides whether loading without them is safe to offer.
 function analyzeRemoteMedia(urls, options = {}) {
-  const analyses = urls.map(url => analyzeRemoteUrl(url, options));
+  const evaluated = urls.map(url => evaluateRemoteUrl(url, options, { includeStrippedLevel: true }));
+  const analyses = evaluated.map(({ parts, signals, level }) => ({ parts, signals, level }));
   const max = list => LEVELS[Math.max(0, ...list.map(level => LEVELS.indexOf(level)))];
-  const strippedLevel = max(analyses.map(analysis => analyzeRemoteUrl(analysis.parts.stripped, options).level));
+  const strippedLevel = max(evaluated.map(entry => entry.strippedLevel));
   return { analyses, level: max(analyses.map(analysis => analysis.level)), strippedLevel };
 }
 

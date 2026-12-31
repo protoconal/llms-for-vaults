@@ -9,6 +9,7 @@ const trust = require("./addon-public-key");
 const MANIFEST_NAME = "bin-checksums.json";
 const SIGNATURE_NAME = "bin-checksums.sig";
 
+const MAX_CACHE_ENTRIES = 64;
 const cache = new Map();
 
 function sha256(bytes) {
@@ -63,8 +64,8 @@ function verifyBinary(pluginDir, file, { publicKey = trust.key, optional = false
   // ctime changes on every write or replacement and, unlike mtime, cannot be set back with utimes, so a swapped file
   // with its old size and mtime restored is hashed again instead of matching the cached result.
   const identity = stat => [stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(":");
-  const key = [file, identity(fileStat), identity(manifestStat), identity(signatureStat), publicKey].join("|");
-  if (cache.get(key) === "verified") return "verified";
+  const stamp = [identity(fileStat), identity(manifestStat), identity(signatureStat), publicKey].join("|");
+  if (cache.get(file) === stamp) return "verified";
 
   const manifestBytes = fs.readFileSync(manifestPath);
   if (!signatureMatches(manifestBytes, fs.readFileSync(signaturePath, "utf8"), publicKey)) {
@@ -81,7 +82,9 @@ function verifyBinary(pluginDir, file, { publicKey = trust.key, optional = false
   if (sha256(fs.readFileSync(file)) !== expected.toLowerCase()) {
     throw new Error(`${relative} failed its SHA-256 integrity check. Reinstall the plugin from its release, or delete the file to use the one on PATH.`);
   }
-  cache.set(key, "verified");
+  cache.delete(file);
+  if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+  cache.set(file, stamp);
   return "verified";
 }
 

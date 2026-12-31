@@ -65,9 +65,10 @@ test("embedding batches of one file run concurrently and keep their order", asyn
   const store = { list: async () => [], upsert: async (chunks, vectors) => upserts.push({ chunks, vectors }), delete: async () => {} };
   await new KnowledgeBase({ getMarkdownFiles: () => [file], cachedRead: async () => text }, models, store).index();
   assert.equal(peak, 3);
-  assert.equal(upserts[0].chunks.length, 1100);
-  assert.deepEqual(upserts[0].vectors.map(vector => vector[1]).filter((value, index, all) => all.indexOf(value) === index), [512, 76]);
-  assert.deepEqual(upserts[0].vectors[512], [0, 512]);
+  assert.deepEqual(upserts.map(batch => batch.chunks.length), [512, 512, 76]);
+  const allVectors = upserts.flatMap(batch => batch.vectors);
+  assert.deepEqual(allVectors.map(vector => vector[1]).filter((value, index, all) => all.indexOf(value) === index), [512, 76]);
+  assert.deepEqual(allVectors[512], [0, 512]);
 });
 
 test("a long indexing run flushes the store periodically, not only at the end", async t => {

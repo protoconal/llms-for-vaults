@@ -17,18 +17,36 @@ async function exportFullContext(session, name) {
   return vault.createBinary(path, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
 }
 
+const INVALID_ATTACHMENT_CHARS = /[<>:"/\\|?*]/;
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+function isSafeAttachmentName(name) {
+  if (!/\.md$/i.test(name) || name.startsWith(".") || INVALID_ATTACHMENT_CHARS.test(name) ||
+      [...name].some(ch => { const code = ch.codePointAt(0); return code < 32 || code === 0x7f; })) {
+    return false;
+  }
+  const stem = name.slice(0, -3);
+  return stem.length > 0 && !stem.endsWith(".") && !stem.endsWith(" ") && !WINDOWS_RESERVED_NAME.test(stem);
+}
+
 function attachmentSnapshots(events) {
   const files = new Map();
+  const seenPaths = new Map();
   for (const event of events) {
     if (event.type !== "attachment") continue;
     if (typeof event.path !== "string" || typeof event.content !== "string" ||
         !event.path.startsWith(`${ATTACHMENT_FOLDER}/`) ||
-        !/^[^/\\\0]+\.md$/i.test(event.path.slice(ATTACHMENT_FOLDER.length + 1))) {
+        !isSafeAttachmentName(event.path.slice(ATTACHMENT_FOLDER.length + 1))) {
       throw new Error("An archived attachment has an unsupported or unsafe path.");
+    }
+    const lowerPath = event.path.toLowerCase();
+    if (seenPaths.has(lowerPath) && seenPaths.get(lowerPath) !== event.path) {
+      throw new Error(`The archive contains conflicting case-insensitive attachment names: ${seenPaths.get(lowerPath)} and ${event.path}.`);
     }
     if (files.has(event.path) && files.get(event.path) !== event.content) {
       throw new Error(`The archive contains different versions of ${event.path}; it cannot be restored automatically.`);
     }
+    seenPaths.set(lowerPath, event.path);
     files.set(event.path, event.content);
   }
   return files;

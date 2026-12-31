@@ -438,5 +438,5 @@ function expandHome(file) {
   return /^~[\\/]/.test(file) ? require("node:path").join(require("node:os").homedir(), file.slice(2)) : file;
 }
 
-module.exports = { ITERATIONS, KEY_FILE_PREFIX, REMEMBERED_KEY_ID, VaultEncryption, effectiveSalt, formatKeyFile, keyFileError,
-  keyFileLocation, open, parseKeyFile, seal, vaultFields };
+module.exports = { ITERATIONS, KEY_FILE_PREFIX, REMEMBERED_KEY_ID, VaultEncryption, effectiveSalt, formatKeyFile,
+  generatePassword, keyFileError, keyFileLocation, open, parseKeyFile, seal, vaultFields };

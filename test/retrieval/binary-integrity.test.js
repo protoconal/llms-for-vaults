@@ -159,3 +159,43 @@ test("sqlite3 receives extension paths containing quotes and backslashes unchang
   const bad = new SQLiteServer({ cli: "sqlite3", extension: "/tmp/line\nbreak", databasePath: ":memory:" });
   await assert.rejects(bad.run("SELECT 1;"), /Invalid SQLite extension path/);
 });
+
+test("SQLiteServer.stop clears buffered output and stderr after settling pending errors", () => {
+  const server = new SQLiteServer({ cli: "sqlite3", extension: "/tmp/ext", databasePath: ":memory:" });
+  let rejected;
+  server.child = { stdin: { end() {} }, kill() {} };
+  server.output = "buffered output";
+  server.stderr = "captured stderr";
+  server.current = { resolve() {}, reject(error) { rejected = error; } };
+  assert.equal(server.stop(), true);
+  assert.equal(rejected.stderr, "captured stderr");
+  assert.equal(server.output, "");
+  assert.equal(server.stderr, "");
+});
+
+test("binary verification cache replaces per-file entries and evicts oldest beyond its bound", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "obsidian-integrity-bound-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(dir, "bin"));
+  const files = Array.from({ length: 65 }, (_, index) => {
+    const file = path.join(dir, "bin", `tool-${index}`);
+    fs.writeFileSync(file, `tool-${index}`);
+    return file;
+  });
+  const key = signingKey();
+  signedAddon(dir, key);
+  const reads = [];
+  const originalReadFileSync = fs.readFileSync;
+  t.mock.method(fs, "readFileSync", (target, ...args) => {
+    reads.push(String(target));
+    return originalReadFileSync(target, ...args);
+  });
+  for (const file of files) assert.equal(verifyBinary(dir, file, { publicKey: key.publicKey }), "verified");
+  reads.length = 0;
+  // Most recent entry stays cached.
+  assert.equal(verifyBinary(dir, files[64], { publicKey: key.publicKey }), "verified");
+  assert.equal(reads.length, 0);
+  // Oldest entry (index 0) was evicted after inserting the 65th distinct file.
+  assert.equal(verifyBinary(dir, files[0], { publicKey: key.publicKey }), "verified");
+  assert.ok(reads.length > 0);
+});
