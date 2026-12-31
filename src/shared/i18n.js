@@ -19,13 +19,16 @@ function loadCatalog(language) {
 }
 
 function obsidianLanguage() {
+  let obsidian;
   try {
-    const obsidian = require("obsidian");
-    if (typeof obsidian.getLanguage === "function") return obsidian.getLanguage();
+    obsidian = require("obsidian");
   } catch {
-    // Outside Obsidian (scripts, tests without the mock) the module is absent; fall through.
+    // Outside Obsidian (scripts, tests without the mock) the module is absent.
+    return "en";
   }
   try {
+    if (typeof obsidian.getLanguage === "function") return obsidian.getLanguage() || "en";
+    // Obsidian stores the language here; English is stored as no value.
     return globalThis.localStorage?.getItem("language") || "en";
   } catch {
     return "en";

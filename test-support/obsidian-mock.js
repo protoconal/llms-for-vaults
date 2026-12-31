@@ -37,7 +37,7 @@ function createObsidianMock(overrides = {}) {
     }
   }
   Setting.instances = [];
-  return { Plugin, PluginSettingTab, ItemView, Modal, FuzzySuggestModal, Notice, Setting, ...overrides };
+  return { Plugin, PluginSettingTab, ItemView, Modal, FuzzySuggestModal, Notice, Setting, getLanguage: () => "en", ...overrides };
 }
 
 // Svelte's client runtime reads a few DOM globals as soon as the plugin bundle is loaded. Obsidian provides them;
