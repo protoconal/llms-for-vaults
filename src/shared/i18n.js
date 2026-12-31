@@ -27,9 +27,8 @@ function obsidianLanguage() {
     return "en";
   }
   try {
-    if (typeof obsidian.getLanguage === "function") return obsidian.getLanguage() || "en";
-    // Obsidian stores the language here; English is stored as no value.
-    return globalThis.localStorage?.getItem("language") || "en";
+    // getLanguage() exists from Obsidian 1.8.7; manifest.json requires a later version.
+    return typeof obsidian.getLanguage === "function" ? obsidian.getLanguage() || "en" : "en";
   } catch {
     return "en";
   }
