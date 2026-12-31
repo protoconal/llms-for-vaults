@@ -63,5 +63,27 @@ test("plaintext keys in an existing data.json move into secret storage on load",
   assert.equal(saved.length, 1);
   assert.equal(JSON.stringify(saved[0]).includes("sk-old"), false);
   assert.equal(app.values.get("llms-for-vaults-provider-p1"), "sk-old");
+  assert.equal(saved[0].modelProviders[0].secretName, "llms-for-vaults-provider-p1");
   assert.equal(DEFAULTS.chromaToken, "");
+});
+
+test("a Keychain secret edited in Obsidian is used and never overwritten; vault keys are saved for portability", async t => {
+  const provider = { id: "p1", name: "Mine", type: "openai", url: "https://example.com/v1", secretName: "shared-key",
+    vaultKey: "", credentialOrder: null, chatModels: ["m"], embeddingModels: ["e"] };
+  const app = secretApp({ "shared-key": "first" });
+  const { plugin, saved } = await startPlugin(t, { app, persisted: { modelProviders: [provider], chromaSecretName: "",
+    chatSelection: { providerId: "p1", model: "m" }, embeddingSelection: { providerId: "p1", model: "e" } } });
+  assert.equal(saved.length, 0, "an up-to-date data.json is not rewritten on load");
+  assert.equal(plugin.settings.chatKey, "first");
+  app.values.set("shared-key", "rotated");
+  await plugin.saveSettings();
+  assert.equal(app.values.get("shared-key"), "rotated");
+  plugin.refreshCredentials();
+  assert.equal(plugin.settings.embeddingKey, "rotated");
+  plugin.settings.modelProviders[0].vaultKey = "portable";
+  plugin.refreshCredentials();
+  assert.equal(plugin.settings.chatKey, "portable", "the default order prefers the vault key");
+  await plugin.saveSettings();
+  assert.equal(saved.at(-1).modelProviders[0].vaultKey, "portable");
+  assert.equal("chatKey" in saved.at(-1), false);
 });

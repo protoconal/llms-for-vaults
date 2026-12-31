@@ -1,6 +1,6 @@
 const { randomUUID } = require("node:crypto");
 const { endpoint, jsonRequest, isOpenRouter } = require("../models/http");
-const { environmentKey } = require("./env-keys");
+const { providerCredential } = require("./secrets");
 
 const MODEL_KINDS = ["chat", "embedding"];
 
@@ -16,7 +16,7 @@ async function selectModel(plugin, kind, value) {
   try {
     const [providerId, model] = JSON.parse(value);
     settings[`${kind}Selection`] = { providerId, model };
-    applyModelSelection(settings, kind);
+    applyModelSelection(settings, kind, plugin.app);
     await plugin.saveSettings();
   } catch (error) {
     Object.assign(settings, previous);
@@ -44,7 +44,8 @@ function migrateModelProviders(settings) {
   settings.modelProviders = providers;
 }
 
-function applyModelSelection(settings, kind) {
+// `app` gives access to Obsidian's Keychain; without it only vault keys and the environment are consulted.
+function applyModelSelection(settings, kind, app) {
   const selection = settings[`${kind}Selection`];
   const provider = settings.modelProviders.find(item => item.id === selection?.providerId);
   if (!provider || !provider[`${kind}Models`].includes(selection.model)) {
@@ -52,7 +53,7 @@ function applyModelSelection(settings, kind) {
   }
   settings[`${kind}Provider`] = provider.type;
   settings[`${kind}Url`] = provider.url;
-  settings[`${kind}Key`] = provider.key || environmentKey(kind, provider.url);
+  settings[`${kind}Key`] = providerCredential(app, settings, provider, kind).value;
   settings[`${kind}Model`] = selection.model;
 }
 
@@ -79,23 +80,24 @@ function extractModelIds(items, field = "id") {
   return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
 }
 
-async function fetchProviderModels(provider) {
+// `key` is the credential to send, resolved by the caller (see providerCredential).
+async function fetchProviderModels(provider, key = "") {
   if (!provider || typeof provider !== "object") throw new Error("Invalid provider.");
   if (!["ollama", "openai"].includes(provider.type)) throw new Error("Unsupported provider API type.");
   if (provider.type === "ollama") {
-    const result = await jsonRequest(endpoint(provider.url, "/api/tags"), "GET", undefined, provider.key || "");
+    const result = await jsonRequest(endpoint(provider.url, "/api/tags"), "GET", undefined, key);
     const models = extractModelIds(result?.models, "name");
     if (!models) throw new Error("Provider returned an unexpected model list format.");
     if (!models.length) throw new Error("No models were returned by this Ollama endpoint.");
     return { chat: models, embedding: models };
   }
-  const result = await jsonRequest(endpoint(provider.url, "/models"), "GET", undefined, provider.key || "");
+  const result = await jsonRequest(endpoint(provider.url, "/models"), "GET", undefined, key);
   const chat = extractModelIds(result?.data, "id");
   if (!chat) throw new Error("Provider returned an unexpected model list format.");
   let embedding = chat;
   if (isOpenRouter(provider.url)) {
     try {
-      const embedResult = await jsonRequest(endpoint(provider.url, "/embeddings/models"), "GET", undefined, provider.key || "");
+      const embedResult = await jsonRequest(endpoint(provider.url, "/embeddings/models"), "GET", undefined, key);
       const embedIds = extractModelIds(embedResult?.data, "id");
       if (embedIds?.length) embedding = embedIds;
     } catch (_) {

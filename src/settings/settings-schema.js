@@ -38,6 +38,11 @@ const DEFAULTS = {
   testEmbeddingQuery: "connection test",
   chromaUrl: "http://127.0.0.1:8000",
   chromaToken: "",
+  // Credential sources in ranked order; see secrets.js. chromaSecretName is intentionally absent so that
+  // migration can tell when it has never been set.
+  credentialOrder: ["vault", "obsidian", "environment"],
+  chromaVaultToken: "",
+  chromaCredentialOrder: null,
   chromaTenant: "default_tenant",
   chromaDatabase: "default_database",
   collection: "obsidian-notes",

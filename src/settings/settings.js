@@ -13,7 +13,8 @@ const { mcpClientPanel } = require("./mcp-panel");
 const { privacyPanel } = require("./privacy-panel");
 const { saveSetting } = require("./save-setting");
 const { addPolicyOptions } = require("./controls");
-const { secureStorageAvailable } = require("./secrets");
+const { chromaCandidates, matchingSecrets } = require("./secrets");
+const { credentialControls } = require("./credential-controls");
 const { isLoopbackHost } = require("../shared/loopback");
 const { approveDlp } = require("../policy/llm-dlp");
 const { isLocalEmbeddingEndpoint } = require("../retrieval/embedding-privacy");
@@ -252,10 +253,20 @@ class LLMSettings extends PluginSettingTab {
     this.text(el, t("settings.storage.collectionName"), t("settings.storage.collectionDesc"), "collection");
     if (plugin.settings.vectorStore === "chroma") {
       this.text(el, t("settings.storage.chromaUrlName"), t("settings.storage.chromaUrlDesc"), "chromaUrl");
-      this.text(el, t("settings.storage.chromaTokenName"), secureStorageAvailable(plugin.app)
-        ? t("settings.storage.chromaTokenSecureDesc")
-        : t("settings.storage.chromaTokenPlainDesc"),
-      "chromaToken", true);
+      new Setting(el).setName(t("settings.storage.chromaTokenName")).setDesc(t("settings.storage.chromaTokenDesc"));
+      const settings = plugin.settings;
+      credentialControls(el, plugin.app, {
+        get secretName() { return settings.chromaSecretName; }, set secretName(value) { settings.chromaSecretName = value; },
+        get vaultValue() { return settings.chromaVaultToken; }, set vaultValue(value) { settings.chromaVaultToken = value; },
+        get order() { return settings.chromaCredentialOrder; }, set order(value) { settings.chromaCredentialOrder = value; },
+        candidates: () => chromaCandidates(plugin.app, settings),
+        matches: () => matchingSecrets(plugin.app, { name: "chroma", url: settings.chromaUrl }),
+        changed: async () => {
+          plugin.refreshCredentials?.();
+          try { await plugin.saveSettings(); }
+          catch (error) { new Notice(t("settings.credentials.notSaved", { error: error.message }), 10000); }
+        }
+      });
       if (/^http:/i.test(plugin.settings.chromaUrl) && !isLoopbackHost(safeHostname(plugin.settings.chromaUrl))) {
         el.createDiv({ cls: "llms-notice", text: t("settings.storage.chromaInsecureNotice") });
       }
@@ -398,6 +409,8 @@ class LLMSettings extends PluginSettingTab {
   }
   privacyTab(el) { privacyPanel(el, this.plugin, { app: this.app, redraw: () => this.display() }); }
   hide() {
+    // Keychain secrets may have been edited in Obsidian's own settings meanwhile.
+    this.plugin.refreshCredentials?.();
     if (this.component) { unmount(this.component); this.component = null; }
     if (this.mcpUnsubscribe) { this.mcpUnsubscribe(); this.mcpUnsubscribe = null; }
   }

@@ -2,7 +2,17 @@
 
 For local development, copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`. The recommended cheap chat model is `google/gemma-3-4b-it`. `.env` is git-ignored; do not commit API keys. OpenRouter chat and embedding requests add `provider.zdr: true`.
 
-Environment keys are a runtime-only testing convenience: they are used automatically but never written to `data.json` or to Obsidian's secret storage. Each is applied only to the endpoint it was meant for. `LLM_CHAT_KEY` / `LLM_EMBEDDING_KEY` apply to the provider whose URL equals `LLM_CHAT_URL` / `LLM_EMBEDDING_URL` (or, when no URL variable is set, to a loopback server such as Ollama), and `OPENROUTER_API_KEY` applies to OpenRouter providers. A key saved on a provider in the settings always takes precedence. Keys you enter in **Providers** are stored in Obsidian's secret storage (the plugin requires Obsidian 1.11.4 or later). Existing plaintext keys from earlier versions move into secret storage the first time the plugin loads.
+Environment keys are never written to `data.json` or to Obsidian's secret storage. Each is applied only to the endpoint it was meant for. `LLM_CHAT_KEY` / `LLM_EMBEDDING_KEY` apply to the provider whose URL equals `LLM_CHAT_URL` / `LLM_EMBEDDING_URL` (or, when no URL variable is set, to a loopback server such as Ollama), `OPENROUTER_API_KEY` applies to OpenRouter providers, and `CHROMA_TOKEN` applies to the ChromaDB server at `CHROMA_URL` (or a loopback one).
+
+### Credential sources
+
+Each provider's API key, and the ChromaDB token, can come from three sources:
+
+- **Vault key**: typed into the settings and saved unencrypted in the plugin's `data.json`. It travels with the vault (sync, backups, git, copies), so the vault works on another device or for another user without re-entering keys, and so does anyone who gets a copy of the vault.
+- **Obsidian secret**: a named entry in Obsidian's Keychain (Settings -> Keychain; Obsidian 1.11.4 or later). It is encrypted but stored per device and per vault, so it does not sync; every plugin in the vault can read it. The plugin stores only the entry's name. Entries whose names match the provider's host or name (for example `openai-key` for `api.openai.com`) are listed as suggestions; none is used until you choose it. Edits made in Obsidian's Keychain are picked up without a restart.
+- **Environment**: the variables above.
+
+The first source in the **Credential order** that has a value is used; the settings show which one is in use. The global order (Providers tab, default: vault key, Obsidian secret, environment) applies to every provider and to ChromaDB unless one chooses its own order. To keep keys out of a shared vault, leave vault keys empty or put the Obsidian secret first. Plaintext keys from earlier versions move into the Keychain entry those versions used the first time the plugin loads.
 
 The plugin requires Obsidian 1.11.4 or later, and the MCP client also needs an installer whose Electron bundles Node.js 22.15 or newer (the 1.11.4 installer ships Node 22.21). The installer is updated separately from the app: if connecting to an MCP server reports that a newer Obsidian installer is needed, download the latest installer from obsidian.md.
 
@@ -49,7 +59,7 @@ The server stores data in the `chroma-data` Docker volume:
 
 The endpoint is unauthenticated and bound to host loopback. For Obsidian inside the devcontainer, use the devcontainer configuration described in [Development](development.md).
 
-For a ChromaDB server that requires authentication, enter its bearer token under Settings -> Storage -> **ChromaDB token**. It is kept in Obsidian's secret storage and sent only over HTTPS or to a loopback host; the plugin refuses to send it over plain HTTP to any other host. Plain HTTP to a non-loopback ChromaDB server (with or without a token) sends note text unencrypted, so the storage tab warns about it.
+For a ChromaDB server that requires authentication, set its bearer token under Settings -> Storage -> **ChromaDB token**, from any of the [credential sources](#credential-sources). It is sent only over HTTPS or to a loopback host; the plugin refuses to send it over plain HTTP to any other host. Plain HTTP to a non-loopback ChromaDB server (with or without a token) sends note text unencrypted, so the storage tab warns about it.
 
 ## Request timeouts and cancelling
 

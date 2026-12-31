@@ -9,6 +9,7 @@ const { DEFAULTS } = requireWithMocks("src/settings/settings-schema", { obsidian
 const { ModelClient } = requireWithMocks("src/models/client", { obsidian: harnessObsidian });
 const { migrateModelProviders, applyModelSelection, validateProvider, fetchProviderModels } =
   requireWithMocks("src/settings/model-providers.js", { obsidian });
+const { migrateCredentials } = requireWithMocks("src/settings/secrets.js", { obsidian });
 
 test("migrates existing connections without losing independent keys or models", () => {
   const settings = { ...DEFAULTS, chatProvider: "openai", chatUrl: "https://example.com/v1",
@@ -20,6 +21,7 @@ test("migrates existing connections without losing independent keys or models", 
   const saved = structuredClone(settings.modelProviders);
   migrateModelProviders(settings);
   assert.deepEqual(settings.modelProviders, saved);
+  migrateCredentials(settings, {});
   applyModelSelection(settings, "chat");
   applyModelSelection(settings, "embedding");
   assert.equal(settings.chatKey, "chat-key");
@@ -37,7 +39,7 @@ test("selected models use their provider's endpoint and key independently", asyn
   const settings = { ...DEFAULTS };
   migrateModelProviders(settings);
   settings.modelProviders.push({ id: "remote", name: "Remote", type: "openai",
-    url: "https://example.com/v1", key: "remote-key", chatModels: ["first", "second"], embeddingModels: ["embed"] });
+    url: "https://example.com/v1", vaultKey: "remote-key", chatModels: ["first", "second"], embeddingModels: ["embed"] });
   settings.chatSelection = { providerId: "remote", model: "second" };
   applyModelSelection(settings, "chat");
   applyModelSelection(settings, "embedding");
@@ -64,7 +66,7 @@ test("selected models use their provider's endpoint and key independently", asyn
 
 test("provider panel saves multiple model IDs and reports failed persistence", async () => {
   class Modal {
-    constructor() { Modal.current = this; this.titleEl = { setText() {} }; this.contentEl = { empty() {} }; }
+    constructor(app) { Modal.current = this; this.app = app; this.titleEl = { setText() {} }; this.contentEl = { empty() {} }; }
     open() { this.onOpen(); }
     close() { this.onClose(); }
   }
@@ -77,6 +79,7 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
     addText(callback) { return this.addControl(callback); }
     addTextArea(callback) { return this.addControl(callback); }
     addDropdown(callback) { return this.addControl(callback); }
+    addComponent(create) { (this.controls ||= []).push(create({})); return this; }
     addControl(callback) {
       const control = { inputEl: {}, addOption() { return this; }, setValue(value) { this.value = value; return this; },
         setButtonText() { return this; }, setCta() { return this; }, setDisabled() { return this; },
@@ -84,8 +87,12 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
       (this.controls ||= []).push(control); callback(control); return this;
     }
   }
+  class SecretComponent {
+    setValue(value) { this.value = value; return this; }
+    onChange(fn) { this.change = fn; return this; }
+  }
   Setting.instances = [];
-  const ui = { ...obsidian, Modal, Setting };
+  const ui = { ...obsidian, Modal, Setting, SecretComponent };
   const { providersTab, modelSelector } = requireWithMocks("src/settings/providers-panel.js", { obsidian: ui });
   const settings = { ...DEFAULTS };
   migrateModelProviders(settings);
@@ -96,17 +103,14 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   // The key-storage notice lives on the Providers tab, next to where keys are entered.
   assert.equal(notices.length, 1);
   assert.equal(notices[0].cls, "llms-notice");
-  assert.match(notices[0].text, /unencrypted in plugin data.*Remote endpoints receive your prompts/);
-  plugin.app = { secretStorage: { getSecret: () => null, setSecret() {} } };
-  const secure = [];
-  providersTab({ createDiv: options => secure.push(options) }, plugin, () => {});
-  assert.match(secure[0].text, /^API keys are kept in Obsidian's secret storage, not in the vault\. Remote endpoints receive/);
-  plugin.app = {};
+  assert.match(notices[0].text, /vault key.*travels with the vault.*Remote endpoints receive your prompts/);
   Setting.instances.find(s => s.name === "Add provider").controls[0].click();
   const field = name => Setting.instances.findLast(s => s.name === name).controls[0];
   field("Name").change("Remote");
   field("Base URL").change("https://example.com/v1");
-  field("API key").change("secret");
+  assert.equal(Setting.instances.some(s => s.name === "Obsidian secret"), false, "no Keychain without secret storage");
+  await field("Vault key").change("secret");
+  assert.equal(Setting.instances.findLast(s => s.name === "In use").desc, "Vault key");
   field("Chat models").change("first\nsecond");
   field("Embedding models").change("embed");
   const save = Setting.instances.findLast(s => !s.name && s.controls?.[0]?.click);
@@ -127,6 +131,23 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   assert.equal(settings.chatModel, "second");
   assert.equal(settings.chatKey, "secret");
   assert.equal(field("Chat model").value, JSON.stringify([settings.modelProviders[1].id, "second"]));
+
+  // With Obsidian's Keychain: a matching entry is suggested, and the provider can rank it above its vault key.
+  fail = false;
+  const secrets = new Map([["example-token", "from-keychain"], ["unrelated", "x"]]);
+  plugin.app = { secretStorage: { getSecret: id => secrets.get(id) ?? null, setSecret() {}, listSecrets: () => [...secrets.keys()] } };
+  providersTab({ createDiv() {} }, plugin, () => {});
+  Setting.instances.findLast(s => s.name === "Remote").controls[1].click(); // Edit
+  assert.equal(Setting.instances.some(s => s.name === "Found secret: unrelated"), false);
+  const found = Setting.instances.findLast(s => s.name === "Found secret: example-token");
+  await found.controls[0].click();
+  assert.equal(field("Obsidian secret").value, "example-token");
+  assert.equal(Setting.instances.findLast(s => s.name === "In use").desc, "Vault key", "the global order prefers the vault key");
+  await Setting.instances.findLast(s => s.name === "Credential order").controls[0].change("obsidian,vault,environment");
+  assert.equal(Setting.instances.findLast(s => s.name === "In use").desc, "Obsidian secret (example-token)");
+  await Setting.instances.findLast(s => !s.name && s.controls?.[0]?.click).controls[0].click();
+  assert.equal(settings.chatKey, "from-keychain");
+  assert.deepEqual(settings.modelProviders[1].credentialOrder, ["obsidian", "vault", "environment"]);
 });
 
 test("fetchProviderModels queries Ollama, OpenAI, and OpenRouter endpoints and surfaces errors", async () => {
@@ -147,17 +168,17 @@ test("fetchProviderModels queries Ollama, OpenAI, and OpenRouter endpoints and s
     }
     return { status: 500, text: "boom" };
   };
-  const ollama = await fetchProviderModels({ type: "ollama", url: "http://127.0.0.1:11434", key: "" });
+  const ollama = await fetchProviderModels({ type: "ollama", url: "http://127.0.0.1:11434" });
   assert.deepEqual(ollama.chat, ["llama3.2", "qwen3:8b"]);
   assert.deepEqual(ollama.embedding, ["llama3.2", "qwen3:8b"]);
 
-  const openrouter = await fetchProviderModels({ type: "openai", url: "https://openrouter.ai/api/v1", key: "or-key" });
+  const openrouter = await fetchProviderModels({ type: "openai", url: "https://openrouter.ai/api/v1" }, "or-key");
   assert.deepEqual(openrouter.chat, ["anthropic/claude-sonnet", "z-ai/glm-5.3-flash"]);
   assert.deepEqual(openrouter.embedding, ["perplexity/pplx-embed"]);
   assert.equal(calls.find(c => c.url === "https://openrouter.ai/api/v1/models").headers.Authorization, "Bearer or-key");
 
-  await assert.rejects(fetchProviderModels({ type: "openai", url: "https://empty.example/v1", key: "" }), /No models/);
-  await assert.rejects(fetchProviderModels({ type: "openai", url: "https://broken.example/v1", key: "" }), /500|failed/i);
+  await assert.rejects(fetchProviderModels({ type: "openai", url: "https://empty.example/v1" }), /No models/);
+  await assert.rejects(fetchProviderModels({ type: "openai", url: "https://broken.example/v1" }), /500|failed/i);
 });
 
 test("provider item Add models button fetches models, opens picker modal, and adds selected models", async () => {

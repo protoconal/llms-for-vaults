@@ -2,8 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 const mocks = { obsidian: createObsidianMock() };
-const { persistableSettings, resolveSecrets, providerSecretId, settingSecretId, clearProviderSecret } =
-  requireWithMocks("src/settings/secrets", mocks);
+const { chromaCredential, clearProviderSecret, matchingSecrets, migrateCredentials, normalizeOrder, persistableSettings,
+  providerCredential, providerSecretId, refreshCredentials, settingSecretId } = requireWithMocks("src/settings/secrets", mocks);
 const { environmentKey } = requireWithMocks("src/settings/env-keys", mocks);
 const { applyModelSelection, migrateModelProviders } = requireWithMocks("src/settings/model-providers", mocks);
 
@@ -21,55 +21,80 @@ function appWithSecrets(initial = {}) {
 const provider = (overrides = {}) => ({ id: "AAAA-1111", name: "P", type: "openai", url: "https://example.com/v1",
   chatModels: ["m"], embeddingModels: ["e"], ...overrides });
 
-test("provider keys and the Chroma token are saved to secret storage, not to data.json", () => {
-  const app = appWithSecrets();
-  const settings = { chatKey: "derived", embeddingKey: "derived", chromaToken: "chroma-secret", theme: "x",
-    modelProviders: [provider({ key: "sk-live" }), provider({ id: "bbbb-2222", key: "" })] };
-  const saved = persistableSettings(settings, app);
-  assert.equal(JSON.stringify(saved).includes("sk-live"), false);
-  assert.equal(JSON.stringify(saved).includes("chroma-secret"), false);
-  assert.equal("chatKey" in saved, false);
-  assert.equal("embeddingKey" in saved, false);
-  assert.equal(saved.theme, "x");
-  assert.equal(app.values.get(providerSecretId({ id: "AAAA-1111" })), "sk-live");
-  assert.equal(app.values.get(settingSecretId("chromaToken")), "chroma-secret");
-  assert.equal(settings.modelProviders[0].key, "sk-live", "the in-memory settings keep their keys");
-  assert.match(providerSecretId({ id: "AAAA-1111" }), /^[a-z0-9-]+$/);
+test("credentials come from the first ranked source with a value, globally or per provider", () => {
+  const app = appWithSecrets({ "my-openai": "from-keychain" });
+  const settings = { credentialOrder: ["vault", "obsidian", "environment"] };
+  const target = provider({ secretName: "my-openai", vaultKey: "from-vault", credentialOrder: null });
+  assert.deepEqual(providerCredential(app, settings, target, "chat"), { source: "vault", value: "from-vault", detail: "" });
+  settings.credentialOrder = ["obsidian", "vault"];
+  assert.deepEqual(providerCredential(app, settings, target, "chat"), { source: "obsidian", value: "from-keychain", detail: "my-openai" });
+  target.credentialOrder = ["vault", "obsidian", "environment"];
+  assert.equal(providerCredential(app, settings, target, "chat").source, "vault", "a provider override replaces the global order");
+  target.vaultKey = "";
+  assert.equal(providerCredential(app, settings, target, "chat").source, "obsidian", "empty sources are skipped");
+  assert.equal(providerCredential({}, settings, target, "chat").source, "", "no secret storage, no Keychain source");
+  assert.deepEqual(normalizeOrder(["environment", "bogus", "environment"]), ["environment", "vault", "obsidian"]);
+  assert.equal(chromaCredential(app, { chromaSecretName: "my-openai", chromaVaultToken: "", chromaCredentialOrder: null,
+    chromaUrl: "http://127.0.0.1:8000" }).value, "from-keychain");
 });
 
-test("saved secrets are loaded back, and plaintext keys from an older data.json are flagged for migration", () => {
-  const app = appWithSecrets({ [providerSecretId({ id: "p1" })]: "from-store" });
-  const settings = { chromaToken: "", modelProviders: [provider({ id: "p1" }), provider({ id: "p2", key: "old-plaintext" })] };
-  assert.equal(resolveSecrets(settings, app), true);
-  assert.equal(settings.modelProviders[0].key, "from-store");
-  assert.equal(settings.modelProviders[1].key, "old-plaintext");
-  const saved = persistableSettings(settings, app);
-  assert.equal(JSON.stringify(saved).includes("old-plaintext"), false);
+test("saving never writes the Keychain, so secrets edited in Obsidian are kept; vault keys stay in data.json", () => {
+  const app = appWithSecrets({ "my-openai": "edited-in-obsidian" });
+  const settings = { chatKey: "stale", embeddingKey: "stale", chromaToken: "resolved", chromaVaultToken: "vault-chroma",
+    modelProviders: [provider({ secretName: "my-openai", vaultKey: "vault-key", key: "legacy" })] };
+  const saved = persistableSettings(settings);
+  assert.deepEqual([...app.values.entries()], [["my-openai", "edited-in-obsidian"]]);
+  for (const field of ["chatKey", "embeddingKey", "chromaToken"]) assert.equal(field in saved, false);
+  assert.equal("key" in saved.modelProviders[0], false);
+  assert.equal(saved.modelProviders[0].vaultKey, "vault-key");
+  assert.equal(saved.chromaVaultToken, "vault-chroma");
+  const live = { ...settings, credentialOrder: ["obsidian"], chatSelection: { providerId: "AAAA-1111" } };
+  refreshCredentials(live, app);
+  assert.equal(live.chatKey, "edited-in-obsidian");
+});
+
+test("migration moves plaintext keys to the Keychain, adopts existing entries and drops the plaintext", () => {
+  const app = appWithSecrets({ [providerSecretId({ id: "p1" })]: "from-store", [providerSecretId({ id: "p3" })]: "kept" });
+  const settings = { chromaToken: "chroma-old", modelProviders: [provider({ id: "p1" }), provider({ id: "p2", key: "old-plaintext" }),
+    provider({ id: "p3", key: "stale-plaintext" }), provider({ id: "p4" })] };
+  assert.equal(migrateCredentials(settings, app), true);
+  assert.deepEqual(settings.modelProviders.map(item => item.secretName),
+    [providerSecretId({ id: "p1" }), providerSecretId({ id: "p2" }), providerSecretId({ id: "p3" }), ""]);
   assert.equal(app.values.get(providerSecretId({ id: "p2" })), "old-plaintext");
-  assert.equal(resolveSecrets({ modelProviders: saved.modelProviders, chromaToken: "" }, app), false);
+  assert.equal(app.values.get(providerSecretId({ id: "p3" })), "kept", "an existing Keychain value is not overwritten");
+  assert.equal(settings.modelProviders.some(item => "key" in item), false);
+  assert.equal(settings.chromaSecretName, settingSecretId("chromaToken"));
+  assert.equal(app.values.get(settingSecretId("chromaToken")), "chroma-old");
+  assert.equal(JSON.stringify(persistableSettings(settings)).includes("plaintext"), false);
+  assert.equal(migrateCredentials(persistableSettings(settings), app), false, "a migrated data.json needs no further save");
 });
 
-test("clearing a key or removing a provider blanks its secret", () => {
-  const app = appWithSecrets();
-  const settings = { modelProviders: [provider({ id: "p1", key: "k" })] };
-  persistableSettings(settings, app);
-  settings.modelProviders[0].key = "";
-  persistableSettings(settings, app);
-  assert.equal(app.values.get(providerSecretId({ id: "p1" })), "");
-  settings.modelProviders[0].key = "k2";
-  persistableSettings(settings, app);
-  clearProviderSecret(app, { id: "p1" });
-  assert.equal(app.values.get(providerSecretId({ id: "p1" })), "");
+test("without secret storage, legacy plaintext keys become vault keys", () => {
+  const settings = { chromaToken: "t", modelProviders: [provider({ key: "sk" })] };
+  assert.equal(migrateCredentials(settings, {}), true);
+  assert.equal(settings.modelProviders[0].vaultKey, "sk");
+  assert.equal(settings.modelProviders[0].secretName, "");
+  assert.equal(settings.chromaVaultToken, "t");
 });
 
-test("without secret storage keys stay in data.json so older Obsidian versions keep working", () => {
-  const settings = { chatKey: "derived", chromaToken: "t", modelProviders: [provider({ key: "sk" }), provider({ id: "x", key: "" })] };
-  const saved = persistableSettings(settings, {});
-  assert.equal(saved.modelProviders[0].key, "sk");
-  assert.equal("key" in saved.modelProviders[1], false);
-  assert.equal(saved.chromaToken, "t");
-  assert.equal("chatKey" in saved, false);
-  assert.equal(resolveSecrets({ modelProviders: [provider({ key: "sk" })] }, {}), false);
+test("Keychain entries matching a provider are suggested, never used automatically", () => {
+  const app = appWithSecrets({ "openai-key": "a", "anthropic": "b", "openai-empty": "", [providerSecretId({ id: "x" })]: "c" });
+  app.secretStorage.listSecrets = () => [...app.values.keys()];
+  const openai = provider({ url: "https://api.openai.com/v1", name: "Work", secretName: "" });
+  assert.deepEqual(matchingSecrets(app, openai), ["openai-key"]);
+  assert.equal(providerCredential(app, { credentialOrder: ["obsidian"] }, openai, "chat").value, "");
+  assert.deepEqual(matchingSecrets(app, { ...openai, secretName: "openai-key" }), [], "the chosen entry is not suggested again");
+});
+
+test("removing a provider blanks only the Keychain entry the plugin created and nothing else uses", () => {
+  const id = providerSecretId({ id: "p1" });
+  const app = appWithSecrets({ [id]: "k", "mine": "m" });
+  clearProviderSecret(app, provider({ id: "p1", secretName: "mine" }), { modelProviders: [] });
+  assert.equal(app.values.get("mine"), "m");
+  clearProviderSecret(app, provider({ id: "p1", secretName: id }), { modelProviders: [provider({ id: "p2", secretName: id })] });
+  assert.equal(app.values.get(id), "k");
+  clearProviderSecret(app, provider({ id: "p1", secretName: id }), { modelProviders: [] });
+  assert.equal(app.values.get(id), "");
 });
 
 test("environment keys apply only to the endpoint they were meant for", () => {
@@ -83,6 +108,8 @@ test("environment keys apply only to the endpoint they were meant for", () => {
   assert.equal(environmentKey("embedding", "http://127.0.0.1:11434", env), "embed-env");
   assert.equal(environmentKey("embedding", "https://remote.example/v1", env), "");
   assert.equal(environmentKey("chat", "not a url", env), "");
+  assert.equal(environmentKey("chroma", "http://127.0.0.1:8000", { CHROMA_TOKEN: "c", OPENROUTER_API_KEY: "or" }), "c");
+  assert.equal(environmentKey("chroma", "https://openrouter.ai/api/v1", { OPENROUTER_API_KEY: "or" }), "");
 });
 
 test("selected providers get their stored key, falling back to the environment, and never persist the fallback", () => {
@@ -96,9 +123,8 @@ test("selected providers get their stored key, falling back to the environment, 
     applyModelSelection(settings, "embedding");
     assert.equal(settings.chatKey, "or-env");
     assert.equal(settings.embeddingKey, "");
-    assert.ok(settings.modelProviders.every(item => item.key === ""));
-    assert.equal(JSON.stringify(persistableSettings(settings, appWithSecrets())).includes("or-env"), false);
-    settings.modelProviders[0].key = "own-key";
+    assert.equal(JSON.stringify(persistableSettings(settings)).includes("or-env"), false);
+    settings.modelProviders[0].vaultKey = "own-key";
     applyModelSelection(settings, "chat");
     assert.equal(settings.chatKey, "own-key");
   } finally {

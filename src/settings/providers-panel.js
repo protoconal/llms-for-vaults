@@ -2,7 +2,8 @@ const { Modal, Notice, Setting } = require("obsidian");
 const { randomUUID } = require("node:crypto");
 const { MODEL_KINDS, applyModelSelection, fetchProviderModels, validateProvider, modelChoiceValue, selectModel } = require("./model-providers");
 const { saveSetting } = require("./save-setting");
-const { clearProviderSecret, secureStorageAvailable } = require("./secrets");
+const { clearProviderSecret, matchingSecrets, providerCandidates, providerCredential } = require("./secrets");
+const { addOrderDropdown, credentialControls } = require("./credential-controls");
 const { t } = require("../shared/i18n");
 
 class DiscoverModelsModal extends Modal {
@@ -86,7 +87,7 @@ class DiscoverModelsModal extends Modal {
         target[property] = [...target[property], ...additions];
       }
       validateProvider(target, settings);
-      for (const kind of MODEL_KINDS) applyModelSelection(settings, kind);
+      for (const kind of MODEL_KINDS) applyModelSelection(settings, kind, this.app);
       await this.plugin.saveSettings();
     } catch (error) {
       Object.assign(settings, previous);
@@ -108,7 +109,8 @@ class ProviderModal extends Modal {
     this.plugin = plugin;
     this.onSaved = onSaved;
     this.provider = provider ? { ...provider } : {
-      id: randomUUID(), name: "", type: "openai", url: "", key: "", chatModels: [], embeddingModels: []
+      id: randomUUID(), name: "", type: "openai", url: "", secretName: "", vaultKey: "", credentialOrder: null,
+      chatModels: [], embeddingModels: []
     };
   }
   onOpen() {
@@ -121,14 +123,15 @@ class ProviderModal extends Modal {
         .setValue(provider.type).onChange(value => { provider.type = value; }));
     new Setting(this.contentEl).setName(t("settings.providers.baseUrlName")).setDesc(t("settings.providers.baseUrlDesc"))
       .addText(text => text.setValue(provider.url).onChange(value => { provider.url = value.trim(); }));
-    new Setting(this.contentEl).setName(t("settings.providers.apiKeyName"))
-      .setDesc(secureStorageAvailable(this.app)
-        ? t("settings.providers.apiKeyDescSecure")
-        : t("settings.providers.apiKeyDescInsecure"))
-      .addText(text => {
-        text.inputEl.type = "password";
-        text.setValue(provider.key).onChange(value => { provider.key = value.trim(); });
-      });
+    new Setting(this.contentEl).setName(t("settings.providers.apiKeyHeading")).setHeading();
+    const settings = this.plugin.settings;
+    credentialControls(this.contentEl, this.app, {
+      get secretName() { return provider.secretName; }, set secretName(value) { provider.secretName = value; },
+      get vaultValue() { return provider.vaultKey; }, set vaultValue(value) { provider.vaultKey = value; },
+      get order() { return provider.credentialOrder; }, set order(value) { provider.credentialOrder = value; },
+      candidates: () => providerCandidates(this.app, settings, provider, "chat"),
+      matches: () => matchingSecrets(this.app, provider)
+    });
     for (const [kind, label] of [["chat", t("settings.providers.chatModelsName")], ["embedding", t("settings.providers.embeddingModelsName")]]) {
       const property = `${kind}Models`;
       new Setting(this.contentEl).setName(label).setDesc(t("settings.providers.modelListDesc"))
@@ -151,7 +154,7 @@ class ProviderModal extends Modal {
           if (selection?.providerId === provider.id && selection.model === "" && provider[`${kind}Models`].length) {
             settings[`${kind}Selection`] = { providerId: provider.id, model: provider[`${kind}Models`][0] };
           }
-          applyModelSelection(settings, kind);
+          applyModelSelection(settings, kind, this.app);
         }
         await this.plugin.saveSettings();
       } catch (error) {
@@ -172,9 +175,14 @@ class ProviderModal extends Modal {
 function providersTab(el, plugin, refresh) {
   new Setting(el).setName(t("settings.providers.heading")).setHeading()
     .setDesc(t("settings.providers.headingDesc"));
-  el.createDiv({ cls: "llms-notice", text: secureStorageAvailable(plugin.app)
-    ? t("settings.providers.keyStorageNoticeSecure")
-    : t("settings.providers.keyStorageNoticeInsecure") });
+  el.createDiv({ cls: "llms-notice", text: t("settings.providers.keyStorageNotice") });
+  addOrderDropdown(new Setting(el).setName(t("settings.credentials.globalOrderName")).setDesc(t("settings.credentials.globalOrderDesc")),
+    { value: plugin.settings.credentialOrder, allowGlobal: false, onChange: async order => {
+      try {
+        await saveSetting(plugin, "credentialOrder", order);
+        plugin.refreshCredentials?.();
+      } catch (error) { new Notice(t("settings.credentials.orderNotSaved", { error: error.message }), 10000); }
+    } });
   new Setting(el).setName(t("settings.providers.addProviderName"))
     .addButton(button => button.setButtonText(t("settings.providers.addProviderButton")).onClick(() => new ProviderModal(plugin.app, plugin, null, refresh).open()));
   for (const provider of plugin.settings.modelProviders) {
@@ -187,7 +195,7 @@ function providersTab(el, plugin, refresh) {
     setting.addButton(button => button.setButtonText(t("settings.providers.addModelsButton")).onClick(async () => {
       button.setDisabled(true).setButtonText(t("settings.providers.loadingModels"));
       try {
-        const discovered = await fetchProviderModels(provider);
+        const discovered = await fetchProviderModels(provider, providerCredential(plugin.app, plugin.settings, provider, "chat").value);
         new DiscoverModelsModal(plugin.app, plugin, provider, discovered, refresh).open();
       } catch (error) {
         new Notice(t("settings.providers.fetchModelsFailed", { provider: provider.name, error: error.message }), 10000);
@@ -206,7 +214,7 @@ function providersTab(el, plugin, refresh) {
         new Notice(t("settings.providers.providerNotRemoved", { error: error.message }), 10000);
         return;
       }
-      clearProviderSecret(plugin.app, provider);
+      clearProviderSecret(plugin.app, provider, plugin.settings);
       refresh();
     }));
   }
