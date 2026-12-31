@@ -1,5 +1,10 @@
 <script>
-  import { MarkdownRenderer } from "obsidian";
+  import { MarkdownRenderer, setIcon } from "obsidian";
+
+  function icon(node, name) {
+    setIcon(node, name);
+    return { update(next) { setIcon(node, next); } };
+  }
   import { tick } from "svelte";
   import QuestionPrompt from "./QuestionPrompt.svelte";
   import ToolActionsPanel from "./ToolActionsPanel.svelte";
@@ -165,15 +170,36 @@
     const files = app?.vault?.getMarkdownFiles?.() || [];
     return files.map(file => file.path).filter(path => path && !isArchivePath(path)).sort((a, b) => a.localeCompare(b));
   });
+  let priorityEditingFrom = $state(null);
+  let queueCollapsed = $state(false);
+  const queueFailedCount = $derived(state.queue.filter(job => job.status === "failed").length);
   const totalPriorityCount = $derived(state.notePriorities.length + messagePriorities.length);
+  const editingExistingPriority = $derived(
+    Boolean(priorityDraftNote) && (
+      state.notePriorities.some(item => item.path === priorityDraftNote) ||
+      messagePriorities.some(item => item.path === priorityDraftNote)
+    )
+  );
+  function editPriorityChip(item, scope) {
+    priorityDraftNote = item.path;
+    priorityDraftMode = item.mode;
+    priorityDraftScope = scope;
+    priorityEditingFrom = { path: item.path, scope };
+    priorityPickerOpen = true;
+  }
   function addPrioritySelection(path = priorityDraftNote) {
     if (!path) return;
+    if (priorityEditingFrom && priorityEditingFrom.path === path && priorityEditingFrom.scope !== priorityDraftScope) {
+      if (priorityEditingFrom.scope === "chat") session.setNotePriority(path, "normal");
+      else removeMessagePriority(path);
+    }
     if (priorityDraftScope === "chat") {
       session.setNotePriority(path, priorityDraftMode);
     } else {
       messagePriorities = [...messagePriorities.filter(item => item.path !== path), { path, mode: priorityDraftMode }];
     }
     priorityDraftNote = "";
+    priorityEditingFrom = null;
   }
   function removeMessagePriority(path) {
     messagePriorities = messagePriorities.filter(item => item.path !== path);
@@ -377,7 +403,7 @@
     <div class="transcript" class:hide-privacy={privacyNoticesHidden} bind:this={scroller} aria-live="polite">
     {#if !state.transcript.length}
       <div class="empty">
-        <div class="empty-icon">💬</div>
+        <div class="empty-icon" aria-hidden="true" use:icon={"message-circle"}></div>
         <p><strong>Ask about your vault</strong></p>
         <p class="muted">Answers use the context source selected below. Press Enter to send, Shift+Enter for a new line.</p>
       </div>
@@ -480,8 +506,13 @@
     {/key}
   {/if}
   {#if state.queue.length}
-    <section class="queue" aria-label="Chat queue">
-      <strong>Message queue</strong>
+    <section class="queue" class:collapsed={queueCollapsed} aria-label="Chat queue">
+      <button type="button" class="queue-toggle" aria-expanded={!queueCollapsed} onclick={() => queueCollapsed = !queueCollapsed}>
+        <span class="queue-caret" aria-hidden="true">{queueCollapsed ? "▸" : "▾"}</span>
+        <strong>Message queue</strong>
+        <span class="queue-count">{state.queue.length}{#if queueFailedCount} · <span class="queue-failed">{queueFailedCount} failed</span>{/if}</span>
+      </button>
+      {#if !queueCollapsed}
       {#each state.queue as job (job.id)}
         <div class="queue-item">
           <div class="queue-text">
@@ -511,6 +542,7 @@
           </div>
         </div>
       {/each}
+      {/if}
     </section>
   {/if}
 
@@ -587,15 +619,26 @@
       {#if messagePriorities.length || state.notePriorities.length}
         <div class="priority-chips" aria-label="Prioritized and pinned notes">
           {#each state.notePriorities as item (`chat:${item.path}`)}
-            <span class="priority-chip chat">
-              <strong>{item.mode === "pin" ? "Pin" : "High"} (chat)</strong> {item.path}
-              <button type="button" aria-label="Remove chat priority for {item.path}" onclick={() => session.setNotePriority(item.path, "normal")}>×</button>
+            <span class="priority-chip chat" class:pin={item.mode === "pin"}>
+              <button type="button" class="priority-chip-edit"
+                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} chat note: {item.path}"
+                onclick={() => editPriorityChip(item, "chat")}>
+                <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
+                <span class="priority-path" class:long={item.path.length > 10}><span class="priority-path-text">{item.path}</span></span>
+                <span class="priority-scope">chat</span>
+              </button>
+              <button type="button" class="priority-remove" aria-label="Remove chat priority for {item.path}" onclick={() => session.setNotePriority(item.path, "normal")}>×</button>
             </span>
           {/each}
           {#each messagePriorities as item (`msg:${item.path}`)}
-            <span class="priority-chip">
-              <strong>{item.mode === "pin" ? "Pin" : "High"}</strong> {item.path}
-              <button type="button" aria-label="Remove message priority for {item.path}" onclick={() => removeMessagePriority(item.path)}>×</button>
+            <span class="priority-chip" class:pin={item.mode === "pin"}>
+              <button type="button" class="priority-chip-edit"
+                title="Click to edit {item.mode === 'pin' ? 'pinned' : 'high-priority'} message note: {item.path}"
+                onclick={() => editPriorityChip(item, "message")}>
+                <span class="priority-badge">{item.mode === "pin" ? "Pin" : "High"}</span>
+                <span class="priority-path" class:long={item.path.length > 10}><span class="priority-path-text">{item.path}</span></span>
+              </button>
+              <button type="button" class="priority-remove" aria-label="Remove message priority for {item.path}" onclick={() => removeMessagePriority(item.path)}>×</button>
             </span>
           {/each}
         </div>
@@ -603,9 +646,11 @@
       {#if priorityPickerOpen}
         <div class="priority-panel" aria-label="Prioritize or pin notes">
           <div class="priority-panel-header">
-            <strong>Prioritize or pin notes</strong>
-            <span class="muted">Automatically uses adjusted embeddings search.</span>
-            <button type="button" onclick={() => priorityPickerOpen = false}>Close</button>
+            <div class="priority-panel-heading">
+              <strong>Prioritize or pin notes</strong>
+              <span class="priority-panel-sub">Uses adjusted embeddings search automatically.</span>
+            </div>
+            <button type="button" class="priority-close" aria-label="Close note priority panel" onclick={() => priorityPickerOpen = false}>×</button>
           </div>
           <NotePicker notes={availableVaultNotes} activeNotePath={app?.workspace?.getActiveFile?.()?.path || ""}
             selected={priorityDraftNote} listId="{tooltipId}-priority-notes" onselect={path => { priorityDraftNote = path; }} />
@@ -618,9 +663,9 @@
               <option value="message">This message</option>
               <option value="chat">This chat</option>
             </select>
-            <button type="button" disabled={!priorityDraftNote} onclick={() => addPrioritySelection()}>Add</button>
+            <button type="button" class="priority-add" disabled={!priorityDraftNote} onclick={() => addPrioritySelection()}>{editingExistingPriority ? "Update" : "Add"}</button>
             {#if state.notePriorities.length}
-              <button type="button" onclick={() => session.clearNotePriorities()}>Clear chat notes</button>
+              <button type="button" class="priority-clear" onclick={() => session.clearNotePriorities()}>Clear chat</button>
             {/if}
           </div>
         </div>
@@ -647,10 +692,11 @@
               </button>
             {/each}
           </div>
-          <button type="button" class="priority-toggle" aria-expanded={priorityPickerOpen}
+          <button type="button" class="priority-toggle" class:active={priorityPickerOpen || totalPriorityCount > 0} aria-expanded={priorityPickerOpen}
+            aria-label="Prioritize or pin notes"
             title="Prioritize or pin notes for adjusted embeddings search"
             onclick={() => priorityPickerOpen = !priorityPickerOpen}>
-            Notes{#if totalPriorityCount} ({totalPriorityCount}){/if}
+            <span class="priority-icon" aria-hidden="true" use:icon={"pin"}></span>{#if totalPriorityCount}<span class="priority-count">{totalPriorityCount}</span>{/if}
           </button>
           {#if state.skillId}
             {@const activeSkill = state.skills.find(item => item.id === state.skillId)}
@@ -679,7 +725,7 @@
     border-bottom: 1px solid var(--background-modifier-border); background: var(--background-primary);
     color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); letter-spacing: 0.06em; text-transform: uppercase; }
   .subpanels-footer::after { content: ""; flex: 1; height: 1px; background: var(--background-modifier-border); opacity: 0.6; }
-  header { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 8px; border-bottom: 1px solid var(--background-modifier-border); }
+  header { container-type: inline-size; display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 6px; border-bottom: 1px solid var(--background-modifier-border); }
   .title { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; }
   .chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: var(--llms-font-large, var(--font-ui-large)); }
   /* The pill never takes more than 30% of the header width; the name inside is cut with an ellipsis. */
@@ -705,8 +751,8 @@
   .chat-menu .danger { color: var(--llms-text-error); }
   .chat-menu hr { margin: 4px 0; border: none; border-top: 1px solid var(--background-modifier-border); }
 
-  .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; margin: 0 4px; }
-  .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 4px 6px;
+  .mode-buttons { display: flex; flex: none; flex-direction: column; align-items: flex-end; gap: 1px; margin: 0 4px; }
+  .tool-activity-mode { background: transparent; box-shadow: none; border: none; height: auto; padding: 1px 6px; line-height: 1.25;
     color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); cursor: pointer; }
   .tool-activity { align-self: stretch; box-sizing: border-box; color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small));
     border: 1px solid var(--background-modifier-border); border-radius: 8px; padding: 5px 8px; }
@@ -722,7 +768,8 @@
     font-size: var(--llms-font-medium, var(--font-ui-medium)); }
   .empty { margin: auto; text-align: center; max-width: 260px; color: var(--text-muted); }
   .empty p { margin: 4px 0; }
-  .empty-icon { font-size: calc(32px * var(--llms-panel-text-scale, 1)); opacity: 0.7; }
+  .empty-icon { display: inline-flex; justify-content: center; opacity: 0.7; }
+  .empty-icon :global(svg) { width: calc(32px * var(--llms-panel-text-scale, 1)); height: calc(32px * var(--llms-panel-text-scale, 1)); }
   .chat :global(.muted) { color: var(--text-muted); font-size: var(--llms-font-small, var(--font-ui-small)); }
   .row { display: flex; flex-direction: column; gap: 2px; max-width: 100%; }
   .row.user { align-items: flex-end; }
@@ -765,6 +812,14 @@
   .typing span:nth-child(3) { animation-delay: 0.3s; }
 
   .chat :global(.queue) { max-height: 30%; overflow-y: auto; padding: 8px; border: 1px solid var(--background-modifier-border); border-radius: 8px; background: var(--llms-surface-sunken); font-size: var(--llms-font-small, var(--font-ui-small)); }
+  .chat :global(.queue.collapsed) { padding: 4px 8px; overflow: visible; }
+  .queue-toggle { display: flex; align-items: center; gap: 6px; width: 100%; height: auto; padding: 2px 0; border: 0;
+    background: transparent; box-shadow: none; color: var(--text-normal); text-align: left; cursor: pointer;
+    font-size: var(--llms-font-small, var(--font-ui-small)); }
+  .queue-toggle:hover { color: var(--llms-text-accent); }
+  .queue-caret { flex: none; color: var(--text-muted); width: 12px; text-align: center; }
+  .queue-count { margin-left: auto; color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .queue-failed { color: var(--llms-text-error); font-weight: var(--font-semibold); }
   .queue-item { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: 8px; background: var(--background-secondary); }
   .queue-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .queue-actions { display: flex; flex-direction: column; gap: 4px; margin-left: auto; flex: none; }
@@ -826,21 +881,62 @@
   .attachment span { flex: 1; overflow-wrap: anywhere; }
   .attachment button { height: auto; padding: 3px 6px; }
   .attachment-notice { color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-toggle { height: auto; padding: 4px 8px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px;
-    border: 1px solid var(--background-modifier-border); background: var(--background-secondary); }
-  .priority-chip.chat { border-color: var(--interactive-accent); }
-  .priority-chip button { height: auto; padding: 0 3px; border: 0; background: transparent; box-shadow: none; }
-  .priority-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 8px;
+  .priority-toggle { display: inline-flex; align-items: center; gap: 5px; height: auto; padding: 3px 9px; border-radius: 6px;
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .priority-icon { display: inline-flex; align-items: center; }
+  .priority-icon :global(svg) { width: 15px; height: 15px; }
+  .priority-toggle.active { color: var(--llms-text-accent); border: 1px solid color-mix(in srgb, var(--interactive-accent) 55%, transparent); }
+  .priority-count { display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; padding: 0 5px;
+    border-radius: 999px; background: var(--llms-accent-fill); color: var(--text-on-accent); font-size: 0.85em; font-weight: var(--font-semibold); line-height: 1; }
+  .priority-chips { flex: none; display: flex; flex-wrap: wrap; align-items: center; align-content: flex-start; gap: 6px;
+    padding: 6px; border-radius: 8px; background: var(--background-secondary);
+    max-height: 96px; overflow-y: auto; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .priority-chip { display: inline-flex; flex-direction: row; align-items: center; align-self: flex-start; gap: 2px; height: 24px;
+    max-width: 100%; padding: 0 4px 0 3px; border-radius: 999px; border: 1px solid var(--background-modifier-border);
+    background: var(--background-primary); box-shadow: var(--shadow-s); line-height: 1.2; box-sizing: border-box; }
+  .priority-chip.chat { border-color: color-mix(in srgb, var(--interactive-accent) 60%, var(--background-modifier-border)); }
+  .priority-chip-edit { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; height: 20px;
+    padding: 0 4px; border: 0; border-radius: 999px; background: transparent; box-shadow: none; color: inherit; font-size: inherit;
+    line-height: inherit; cursor: pointer; }
+  .priority-chip-edit:hover { background: var(--background-modifier-hover); }
+  .priority-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 0.88em; font-weight: var(--font-semibold);
+    background: color-mix(in srgb, var(--interactive-accent) 16%, transparent); color: var(--llms-text-accent); }
+  .priority-chip.pin .priority-badge { background: color-mix(in srgb, var(--color-green) 16%, transparent); color: var(--llms-text-success); }
+  .priority-path { flex: 0 1 auto; max-width: 10ch; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-normal); }
+  .priority-path-text { display: inline-block; white-space: nowrap; }
+  .priority-chip:hover .priority-path.long,
+  .priority-chip:focus-within .priority-path.long { text-overflow: clip; }
+  .priority-chip:hover .priority-path.long .priority-path-text,
+  .priority-chip:focus-within .priority-path.long .priority-path-text { animation: priority-marquee 5s linear infinite alternate; }
+  .priority-scope { flex: none; color: var(--text-muted); font-size: 0.88em; }
+  .priority-remove { flex: none; width: auto; height: 18px; min-width: 18px; padding: 0 4px; border: 0; border-radius: 999px;
+    background: transparent; box-shadow: none; color: var(--text-muted); line-height: 1; cursor: pointer; }
+  .priority-remove:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+  .priority-panel { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 8px;
     border: 1px solid var(--background-modifier-border); background: var(--background-secondary); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
-  .priority-panel-header, .priority-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-  .priority-panel-header strong { margin-right: 4px; }
-  .priority-panel-header button { margin-left: auto; height: auto; padding: 2px 6px; }
-  .priority-controls select, .priority-controls button { height: auto; padding: 3px 6px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .priority-panel-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .priority-panel-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .priority-panel-heading strong { font-size: var(--llms-font-small, var(--font-ui-small)); color: var(--text-normal); }
+  .priority-panel-sub { color: var(--text-muted); font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .priority-close { flex: none; width: auto; height: 22px; min-width: 22px; padding: 0 6px; border: 0; border-radius: 6px;
+    background: transparent; box-shadow: none; color: var(--text-muted); line-height: 1; cursor: pointer; }
+  .priority-close:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+  .priority-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .priority-controls select { flex: 1 1 110px; min-width: 0; height: 28px; padding: 0 24px 0 8px; border-radius: 6px;
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .priority-controls button { flex: none; height: 28px; padding: 0 10px; border-radius: 6px;
+    font-size: var(--llms-font-smaller, var(--font-ui-smaller)); }
+  .priority-add { background: var(--llms-accent-fill); color: var(--text-on-accent); }
+  .priority-add:disabled { opacity: 0.45; }
+  .priority-clear { background: transparent; box-shadow: none; color: var(--text-muted); }
+  .priority-clear:hover { background: var(--background-modifier-hover); color: var(--llms-text-error); }
   .send { background: var(--llms-accent-fill); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }
 
   @keyframes pulse { 50% { opacity: 0.35; } }
   @keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: 0.4; } 40% { transform: translateY(-4px); opacity: 1; } }
+  @keyframes priority-marquee {
+    0%, 15% { transform: translateX(0); }
+    85%, 100% { transform: translateX(calc(10ch - 100%)); }
+  }
 </style>

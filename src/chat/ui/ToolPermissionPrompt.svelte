@@ -31,9 +31,9 @@
       <div class="scope-segment" class:session={permissionScope === "session"} role="radiogroup" aria-label="Tool decision scope">
         <span class="scope-thumb" aria-hidden="true"></span>
         <input type="radio" id="{idPrefix}-scope-once" name="tool-scope-{idPrefix}" value="once" bind:group={permissionScope} />
-        <label for="{idPrefix}-scope-once" class:active={permissionScope === "once"}>This Call</label>
+        <label for="{idPrefix}-scope-once" class:active={permissionScope === "once"}>Call</label>
         <input type="radio" id="{idPrefix}-scope-session" name="tool-scope-{idPrefix}" value="session" bind:group={permissionScope} />
-        <label for="{idPrefix}-scope-session" class:active={permissionScope === "session"}>This Session</label>
+        <label for="{idPrefix}-scope-session" class:active={permissionScope === "session"}>Session</label>
       </div>
     {/if}
     <div class="decision-buttons">
@@ -54,15 +54,15 @@
      in the DOM (visually hidden) so arrow keys and assistive technology behave as for any radio group. */
   .scope-segment {
     position: relative; display: inline-grid; grid-template-columns: 1fr 1fr; grid-auto-flow: column; align-items: stretch;
-    padding: 3px; border-radius: 999px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); user-select: none;
+    padding: 2px; border-radius: 999px; font-size: var(--llms-font-smaller, var(--font-ui-smaller)); user-select: none;
     background: color-mix(in srgb, var(--text-normal) 8%, transparent);
   }
-  .scope-segment label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 4px 14px; border-radius: 999px; white-space: nowrap; cursor: pointer; color: var(--text-muted); transition: color 0.2s ease; }
+  .scope-segment label { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; padding: 3px 9px; border-radius: 999px; white-space: nowrap; cursor: pointer; color: var(--text-muted); transition: color 0.2s ease; }
   .scope-segment label.active { color: var(--text-normal); font-weight: var(--font-semibold); }
   .scope-segment input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
   .scope-segment input:focus-visible + label { outline: 2px solid var(--interactive-accent); outline-offset: -1px; }
   .scope-thumb {
-    position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; pointer-events: none;
+    position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc(50% - 2px); border-radius: 999px; pointer-events: none;
     /* This Call is a light tint of the accent colour, This Session a dark shade of it. */
     background: color-mix(in srgb, var(--interactive-accent) 40%, white);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);

@@ -1,5 +1,11 @@
 <script>
+  import { setIcon } from "obsidian";
   import Drawer from "./Drawer.svelte";
+
+  function icon(node, name) {
+    setIcon(node, name);
+    return { update(next) { setIcon(node, next); } };
+  }
   let {
     summary,
     open = $bindable(false),
@@ -35,7 +41,7 @@
     {#if counts.ask}<span class="pill ask" title="Ask {counts.ask}"><span class="pill-label">Ask{" "}</span><span class="pill-icon" aria-hidden="true">? </span>{counts.ask}</span>{/if}
     {#if counts.deny}<span class="pill deny" title="Deny {counts.deny}"><span class="pill-label">Deny{" "}</span><span class="pill-icon" aria-hidden="true">× </span>{counts.deny}</span>{/if}
     {#if summary?.bypassAskPolicies}<span class="pill warn" title="Ask bypassed"><span class="pill-label">Ask bypassed</span><span class="pill-icon" aria-hidden="true">!</span></span>{/if}
-    {#if summary?.overrideCount}<span class="pill override" title="{summary.overrideCount} session overrides"><span class="pill-icon" aria-hidden="true">⚙ </span>{summary.overrideCount}<span class="pill-label">{" "}override{summary.overrideCount === 1 ? "" : "s"}</span></span>{/if}
+    {#if summary?.overrideCount}<span class="pill override" title="{summary.overrideCount} session overrides"><span class="pill-icon" aria-hidden="true" use:icon={"settings"}></span>{summary.overrideCount}<span class="pill-label">{" "}override{summary.overrideCount === 1 ? "" : "s"}</span></span>{/if}
   {/snippet}
   {#snippet openPills()}
     {#if counts.allow}<span class="pill allow" title="Allow {counts.allow}"><span class="pill-label">Allow{" "}</span><span class="pill-icon" aria-hidden="true">✓ </span>{counts.allow}</span>{/if}
@@ -286,6 +292,12 @@
   .pill.override {
     color: var(--llms-text-accent);
     border-color: currentColor;
+  }
+  .pill.override .pill-icon :global(svg) {
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.15em;
+    margin-right: 2px;
   }
   .pill.source {
     color: var(--text-muted);
