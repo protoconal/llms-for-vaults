@@ -114,6 +114,12 @@ test("release packaging yields the three Community assets and one complete zip p
 test("the bundle workflow is triggered by bare version tags and the binaries workflow builds the packaged platforms", () => {
   const workflow = fs.readFileSync(path.join(root, ".github/workflows/bundle.yml"), "utf8");
   assert.match(workflow, /tags: \["\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+"\]/);
+  // No manual trigger, and the release commit must be on main before any repository code runs.
+  assert.doesNotMatch(workflow, /^ {2}workflow_dispatch:/m);
+  const verify = workflow.slice(workflow.indexOf("\n  verify:"), workflow.indexOf("\n  addons:"));
+  const guard = verify.indexOf("git merge-base --is-ancestor HEAD origin/main");
+  assert.ok(guard > 0 && guard < verify.indexOf("run: node "), "the ancestry check runs before repository scripts");
+  assert.match(verify, /fetch-depth: 0/);
   const binaries = fs.readFileSync(path.join(root, ".github/workflows/sqlite-binaries.yml"), "utf8");
   const names = [...binaries.matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]);
   assert.deepEqual(names.sort(), Object.keys(PLATFORMS).sort());

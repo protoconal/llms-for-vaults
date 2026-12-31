@@ -4,15 +4,15 @@ name: bundle
 # installer downloads (main.js, manifest.json, styles.css) plus a complete zip per platform for manual installs.
 # Nothing is published until the publish-release workflow has re-verified the draft.
 # Tags are the bare manifest version (for example 1.2.3): the Community installer fetches the release whose tag equals it.
-# It runs for a pushed version tag, on demand (build only, no release), and as a called workflow from `release`, which
-# passes the tag it just created.
+# It runs for a pushed version tag and as a called workflow from `release`, which passes the tag it just created. It has
+# no manual trigger: every run releases a commit that must already be on main (the `verify` job checks), so it never
+# executes code from another branch with access to main's cache scope.
 # It deliberately restores no caches (npm or native binaries): caches on the default branch can be written by any job
 # that runs there, so a poisoned entry would flow into the signed and attested release. Every input is fetched from a
 # pinned, hash-checked or attested source instead.
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
-  workflow_dispatch:
   workflow_call:
     inputs:
       tag:
@@ -25,7 +25,7 @@ on:
 permissions:
   contents: read
 env:
-  # The tag being released: the caller's input, or the pushed tag. Empty for a manual build-only run.
+  # The tag being released: the caller's input, or the pushed tag.
   RELEASE_TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/') && github.ref_name) || '' }}
   # Must match the sqlite-vec pin in package.json and the binaries release built by sqlite-binaries.yml.
   SQLITE_VEC_VERSION: 0.1.9
@@ -39,6 +39,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.tag || github.sha }}
+          # Full history and origin/main for the ancestry check below.
+          fetch-depth: 0
+          persist-credentials: false
+      # Runs before any repository code: a version tag pushed by hand could point at a commit that is not on main.
+      - name: Require the release commit to be on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$RELEASE_TAG points at $(git rev-parse HEAD), which is not on main. Release only commits on main."
+            exit 1
+          fi
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
