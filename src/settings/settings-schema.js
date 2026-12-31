@@ -8,6 +8,7 @@ const PANEL_TEXT_SIZES = [85, 100, 115, 130, 150, 175, 200];
 const DEFAULTS = {
   panelTextSize: 100,
   openNewChat: true,
+  autoRenameChats: "off",
   chatProvider: "ollama",
   chatUrl: "http://127.0.0.1:11434",
   chatModel: "llama3.2",
@@ -60,6 +61,9 @@ const DEFAULTS = {
   pdftotextPath: "",
   pdftoppmPath: "",
   useRetrieval: true,
+  retrievalCutoffEnabled: false,
+  retrievalMinScore: 0.3,
+  retrievalPriorityBoost: 0.15,
   autoIndexHours: 1,
   fullReindexDays: 7
 };

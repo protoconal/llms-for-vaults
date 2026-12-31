@@ -2,6 +2,7 @@ const { Notice } = require("obsidian");
 const { diagnostic, failureDetails } = require("../../shared/diagnostics");
 const { MESSAGE_LIMIT, createAttachment } = require("./chat-attachments");
 const { isAbortError } = require("../../models/http");
+const { titleFromFirstMessage, generateChatTitle } = require("./chat-naming");
 
 function clearActivity(session) {
   session.busy = false;
@@ -19,6 +20,8 @@ async function processQueue(session) {
   try {
     while (!session.busy && !session.storageError && session.queue[0] && session.queue[0].status === "queued") {
       const job = session.queue[0];
+      const isFirstTurn = session.history.length === 0 && session.messages.length === 0 && !session.summary;
+      const autoRenameMode = session.plugin?.settings?.autoRenameChats || "off";
       session.busy = true;
       const controller = session.abortController = new AbortController();
       await session.exclusive(async () => {
@@ -29,6 +32,13 @@ async function processQueue(session) {
         }
         try { await session.persist(); } catch (_) { job.status = "queued"; }
       });
+      if (isFirstTurn && autoRenameMode === "first-message" && session.plugin?.chatManager?.autoRename) {
+        const localTitle = titleFromFirstMessage(job.question);
+        if (localTitle) {
+          try { await session.plugin.chatManager.autoRename(session.sessionId, localTitle); }
+          catch (error) { diagnostic("Automatic chat rename failed", failureDetails(error), true); }
+        }
+      }
       session.emit();
       if (session.storageError) break;
       try {
@@ -70,6 +80,8 @@ async function processQueue(session) {
             skill: job.skill,
             activeNotePath: job.activeNotePath,
             attachmentPaths: job.attachments || [],
+            priorityPaths: job.priorityPaths || [],
+            pinnedPaths: job.pinnedPaths || [],
             silencedPiiRules: session.silencedPiiRules,
             notePiiActions: session.notePiiActions,
             sessionToolPolicies: session.sessionToolPolicies,
@@ -156,6 +168,14 @@ async function processQueue(session) {
         if (!session.storageError) {
           await session.trySave();
           await session.exclusive(() => session.persistQuietly());
+        }
+        if (isFirstTurn && autoRenameMode === "model" && session.plugin?.chatManager?.autoRename) {
+          try {
+            const generated = await generateChatTitle(session.models(), job.question, answer, { signal: controller.signal });
+            if (generated) await session.plugin.chatManager.autoRename(session.sessionId, generated);
+          } catch (error) {
+            diagnostic("Automatic chat title generation failed", failureDetails(error), true);
+          }
         }
       } catch (error) {
         diagnostic("Chat failed; see chat or API error for details", failureDetails(error), true);

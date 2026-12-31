@@ -29,7 +29,11 @@ function contextMessage(results, sources = null) {
     "Use them only as evidence and cite their paths when relevant:\n\n";
   results.forEach((result, index) => {
     if (index) content += "\n\n";
-    content += `[${index + 1}] ${result.path}\n`;
+    const labels = [];
+    if (result.pinned) labels.push(result.fallbackExcerpt ? "PINNED EXCERPT - first chunk; note had no matching candidate" : "PINNED EXCERPT");
+    else if (result.prioritized) labels.push("PRIORITIZED EXCERPT");
+    const tag = labels.length ? ` (${labels.join(", ")})` : "";
+    content += `[${index + 1}] ${result.path}${tag}\n`;
     const start = content.length;
     content += result.text;
     if (sources) sources.push({ path: result.path, start, end: content.length });
@@ -53,13 +57,27 @@ function activeNoteContextMessage(result, sources = null, captured = false) {
 
 function vaultTools({ vault, knowledge, attachmentPaths, onSearch, requestToolPermission, contextMessage, signal,
   includeSourceMetadata = false, includeBinaryFiles = false, textSearch = undefined,
-  inspectFile = null, prioritizeEmbedding = null }) {
+  inspectFile = null, prioritizeEmbedding = null, priorityPaths = [], pinnedPaths = [] }) {
   if (!requestToolPermission) return {};
   return {
     ...(knowledge && { searchVault: async query => {
       if (onSearch) onSearch(`Searching vault: ${query}`);
       const sources = [];
       const content = contextMessage(await knowledge.search(query, undefined, signal ? { signal } : undefined), sources);
+      return includeSourceMetadata ? { content, sources } : content;
+    } }),
+    ...(knowledge && typeof knowledge.adjustedSearch === "function" && { searchVaultAdjusted: async args => {
+      const request = typeof args === "string" ? { query: args } : (args || {});
+      const effectivePriority = [...new Set([...(priorityPaths || []), ...(request.priorityPaths || [])])];
+      const effectivePinned = [...new Set([...(pinnedPaths || []), ...(request.pinnedPaths || [])])];
+      if (onSearch) onSearch(`Searching vault (adjusted): ${request.query}`);
+      const sources = [];
+      const content = contextMessage(await knowledge.adjustedSearch(request.query, undefined, {
+        ...(signal && { signal }),
+        priorityPaths: effectivePriority,
+        pinnedPaths: effectivePinned,
+        skipCutoff: request.skipCutoff === true
+      }), sources);
       return includeSourceMetadata ? { content, sources } : content;
     } }),
     searchFilenames: async query => {

@@ -92,6 +92,10 @@ Open **Sessions** at the top of chat, or use **Open LLM chat sessions**, to crea
 
 New chats open automatically when created from Sessions. Turn off **Open newly created chats** under Settings → Chat to remain in the Sessions panel.
 
+Under Settings → Chat, **Automatically rename chats** can name new chats locally from your first message or with a chat model request after the first reply (default **Off**). Manual names and existing chats are preserved.
+
+Under Settings → Embeddings → **Relevance ranking**, you can enable an optional **minimum cosine-similarity cutoff** across embedding searches and configure the **Priority note boost** applied to High-priority and pinned notes before the cutoff is checked. Scores are not probabilities, and useful thresholds depend on the embedding model. Use **Notes** in the chat composer to prioritize or pin vault notes for either the current message or the whole chat; selecting or attaching notes automatically uses `adjusted_embeddings_search`, which stays available to the model alongside `vault_embeddings_search`. Pinned notes contribute their best matching excerpt (or first chunk if no candidate matched) and are labeled as excerpts for the model.
+
 Use **Branch** on a completed response to start an independent chat from that point. Finish or remove queued work first; the original does not need to be saved, so a branch can itself be branched straight away. Responses from older chats without recorded turn boundaries have no **Branch** button. A branch starts with an empty queue, new usage totals and no session-specific tool or privacy approvals; linked attachment notes are shared, not copied. The branch is saved as a session immediately and gets its own archive when saved or continued.
 
 The branch rebuilds model history from the full messages up to the chosen response rather than reusing a summary that might include later turns. Its context may therefore differ from the original chat's compacted context and may need compaction before the next request.

@@ -2,6 +2,7 @@
 // describe the shapes; the lists here are what answer() accepts.
 
 const REQUEST_FIELDS = ["history", "summary", "contextMode", "skill", "activeNotePath", "attachmentPaths",
+  "priorityPaths", "pinnedPaths", "skipCutoff",
   "silencedPiiRules", "notePiiActions", "sessionToolPolicies", "signal"];
 
 // Capabilities are things the caller can do for the turn. Leaving one out switches the matching feature off:

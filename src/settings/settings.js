@@ -180,6 +180,13 @@ class LLMSettings extends PluginSettingTab {
     this.testConnection(el, "chat");
     new Setting(el).setName(t("settings.chat.chatHeading")).setHeading();
     this.toggle(el, t("settings.chat.openNewChatName"), t("settings.chat.openNewChatDesc"), "openNewChat");
+    new Setting(el).setName(t("settings.chat.autoRenameName")).setDesc(t("settings.chat.autoRenameDesc"))
+      .addDropdown(d => d
+        .addOption("off", t("settings.chat.autoRenameOff"))
+        .addOption("first-message", t("settings.chat.autoRenameFirstMessage"))
+        .addOption("model", t("settings.chat.autoRenameModel"))
+        .setValue(["off", "first-message", "model"].includes(plugin.settings.autoRenameChats) ? plugin.settings.autoRenameChats : "off")
+        .onChange(async value => { plugin.settings.autoRenameChats = value; await plugin.saveSettings(); }));
     this.number(el, t("settings.chat.maxReplyTokensName"), t("settings.chat.maxReplyTokensDesc"), "chatMaxTokens", true);
     this.number(el, t("settings.chat.requestTimeoutName"), t("settings.chat.requestTimeoutDesc"), "requestTimeoutSeconds", true);
     this.number(el, t("settings.chat.contextTokensName"), t("settings.chat.contextTokensDesc"), "chatContextTokens", true);
@@ -245,6 +252,20 @@ class LLMSettings extends PluginSettingTab {
     this.text(el, t("settings.embeddings.testDocumentName"), t("settings.embeddings.testDocumentDesc"), "testEmbeddingDocument");
     this.text(el, t("settings.embeddings.testQueryName"), t("settings.embeddings.testQueryDesc"), "testEmbeddingQuery");
     this.testConnection(el, "embeddings");
+    new Setting(el).setName(t("settings.embeddings.relevanceHeading")).setHeading();
+    this.toggle(el, t("settings.embeddings.cutoffEnabledName"), t("settings.embeddings.cutoffEnabledDesc"), "retrievalCutoffEnabled");
+    new Setting(el).setName(t("settings.embeddings.minScoreName")).setDesc(t("settings.embeddings.minScoreDesc"))
+      .addText(text => text.setValue(String(plugin.settings.retrievalMinScore ?? 0.3)).onChange(async value => {
+        const parsed = Number(value);
+        plugin.settings.retrievalMinScore = Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : 0;
+        await plugin.saveSettings();
+      }));
+    new Setting(el).setName(t("settings.embeddings.priorityBoostName")).setDesc(t("settings.embeddings.priorityBoostDesc"))
+      .addText(text => text.setValue(String(plugin.settings.retrievalPriorityBoost ?? 0.15)).onChange(async value => {
+        const parsed = Number(value);
+        plugin.settings.retrievalPriorityBoost = Number.isFinite(parsed) ? Math.max(0, Math.min(1, parsed)) : 0;
+        await plugin.saveSettings();
+      }));
   }
   providersTab(el) { providersTab(el, this.plugin, () => this.display()); }
   encryptionTab(el) { encryptionPanel(el, this.plugin, () => this.display()); }

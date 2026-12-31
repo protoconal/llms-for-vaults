@@ -5,6 +5,7 @@ const { CHUNK_SIZE, EMBEDDING_BATCH_SIZE } = require("../shared/constants");
 const { extractFileText, isSupportedFile, vaultFiles } = require("../vault/file-text");
 const { approveEmbedding } = require("./embedding-privacy");
 const { abortError } = require("../models/http");
+const { DEFAULT_PRIORITY_BOOST, normalizeMinScore, rankResults } = require("./scoring");
 
 const EMBEDDING_CONCURRENCY = 3;
 const SEARCH_RESULTS = 5;
@@ -55,7 +56,8 @@ function chunkNote(path, text) {
 
 class KnowledgeBase {
   /** @param {import("../shared/types").VectorStore} store */
-  constructor(vault, models, store, jobs = null, { includeBinaryFiles = false, embeddingPrivacy = null, requestApproval = null } = {}) {
+  constructor(vault, models, store, jobs = null, { includeBinaryFiles = false, embeddingPrivacy = null, requestApproval = null,
+    minScore = 0, priorityBoost = DEFAULT_PRIORITY_BOOST } = {}) {
     this.vault = vault;
     this.models = models;
     this.store = store;
@@ -63,6 +65,8 @@ class KnowledgeBase {
     this.includeBinaryFiles = includeBinaryFiles;
     this.embeddingPrivacy = embeddingPrivacy;
     this.requestApproval = requestApproval;
+    this.minScore = normalizeMinScore(minScore);
+    this.priorityBoost = Number.isFinite(Number(priorityBoost)) ? Math.max(0, Number(priorityBoost)) : DEFAULT_PRIORITY_BOOST;
   }
   // `staleCandidates` are the stored chunk IDs for this file; those no longer produced by the file are deleted.
   async indexFile(file, staleCandidates, requestApproval = this.requestApproval, signal = undefined) {
@@ -227,17 +231,79 @@ class KnowledgeBase {
     }
     return files.length;
   }
-  async search(query, requestApproval = this.requestApproval, { signal = undefined, limit = SEARCH_RESULTS } = {}) {
+  resolveMinScore(minScore, skipCutoff) {
+    if (skipCutoff) return 0;
+    return minScore === undefined ? this.minScore : normalizeMinScore(minScore);
+  }
+  async embedQuery(query, requestApproval, signal) {
     if (this.embeddingPrivacy && !await approveEmbedding(this.embeddingPrivacy, [query],
       { type: "query" }, requestApproval, { signal })) {
       throw new Error("Embedding query blocked: content was not approved.");
     }
     const [vector] = await this.models.embed([query], "query", { signal });
+    return vector;
+  }
+  async search(query, requestApproval = this.requestApproval, { signal = undefined, limit = SEARCH_RESULTS,
+    minScore = undefined, skipCutoff = false, includeScores = false } = {}) {
+    const vector = await this.embedQuery(query, requestApproval, signal);
+    const cutoff = this.resolveMinScore(minScore, skipCutoff);
+    const needScores = includeScores || cutoff > 0;
     // Archived or disabled-type chunks are dropped after the store ranks them, so ask for spares to still return
     // `limit` results when some are filtered out.
-    return (await this.store.search(vector, limit * SEARCH_OVERFETCH))
-      .filter(result => isSupportedFile({ path: result.path }, this.includeBinaryFiles))
-      .slice(0, limit);
+    const raw = needScores
+      ? await this.store.search(vector, limit * SEARCH_OVERFETCH, { includeScores: true })
+      : await this.store.search(vector, limit * SEARCH_OVERFETCH);
+    const supported = raw.filter(result => isSupportedFile({ path: result.path }, this.includeBinaryFiles));
+    if (!needScores) return supported.slice(0, limit);
+    return rankResults(supported, { minScore: cutoff, limit }).map(entry => {
+      const base = { path: entry.item.path, text: entry.item.text };
+      return includeScores && entry.rawScore !== null ? { ...base, score: entry.rawScore } : base;
+    });
+  }
+  async adjustedSearch(query, requestApproval = this.requestApproval, { signal = undefined, limit = SEARCH_RESULTS,
+    minScore = undefined, skipCutoff = false, priorityPaths = [], pinnedPaths = [],
+    priorityBoost = undefined, includeScores = false } = {}) {
+    const vector = await this.embedQuery(query, requestApproval, signal);
+    const cutoff = this.resolveMinScore(minScore, skipCutoff);
+    const boost = priorityBoost === undefined ? this.priorityBoost : Math.max(0, Number(priorityBoost) || 0);
+    const normalizedPriority = [...new Set([...(Array.isArray(priorityPaths) ? priorityPaths : []), ...(Array.isArray(pinnedPaths) ? pinnedPaths : [])])];
+    const pinnedSet = new Set(Array.isArray(pinnedPaths) ? pinnedPaths : []);
+    // Fetch a wider candidate pool so boosted and pinned notes have a chance to enter the ranking.
+    const fetchLimit = Math.min(1000, Math.max(limit * SEARCH_OVERFETCH, normalizedPriority.length ? limit * 10 : limit * SEARCH_OVERFETCH));
+    const raw = await this.store.search(vector, fetchLimit, { includeScores: true });
+    const supported = raw.filter(result => isSupportedFile({ path: result.path }, this.includeBinaryFiles));
+    const ranked = rankResults(supported, { minScore: cutoff, priorityPaths: normalizedPriority, priorityBoost: boost, limit });
+    const includedPinned = new Set(ranked.filter(entry => pinnedSet.has(entry.item.path)).map(entry => entry.item.path));
+    const results = ranked.map(entry => ({
+      path: entry.item.path,
+      text: entry.item.text,
+      ...(pinnedSet.has(entry.item.path) && { pinned: true }),
+      ...(entry.prioritized && { prioritized: true }),
+      ...(includeScores && entry.rawScore !== null && { score: entry.rawScore }),
+      ...(includeScores && entry.adjustedScore !== null && { adjustedScore: entry.adjustedScore })
+    }));
+    // Ensure every requested pinned note contributes its best matching excerpt (from candidates or first chunk fallback).
+    for (const pinnedPath of pinnedSet) {
+      if (includedPinned.has(pinnedPath) || !isSupportedFile({ path: pinnedPath }, this.includeBinaryFiles)) continue;
+      const candidate = supported.find(item => item.path === pinnedPath);
+      if (candidate) {
+        results.push({
+          path: candidate.path,
+          text: candidate.text,
+          pinned: true,
+          prioritized: true,
+          ...(includeScores && typeof candidate.score === "number" && { score: candidate.score })
+        });
+        continue;
+      }
+      if (typeof this.store.chunksForPath === "function") {
+        const chunks = await this.store.chunksForPath(pinnedPath);
+        if (chunks.length) {
+          results.push({ path: pinnedPath, text: chunks[0].text, pinned: true, prioritized: true, fallbackExcerpt: true });
+        }
+      }
+    }
+    return results;
   }
 }
 

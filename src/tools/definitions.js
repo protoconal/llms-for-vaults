@@ -11,6 +11,37 @@ const VAULT_EMBEDDINGS_SEARCH_TOOL = {
     }
   }
 };
+const ADJUSTED_EMBEDDINGS_SEARCH_TOOL = {
+  type: "function",
+  function: {
+    name: "adjusted_embeddings_search",
+    description: "Semantic search of indexed notes with optional priority boost for selected notes, pinned note excerpts, and optional relevance cutoff override.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", minLength: 1, maxLength: 2000, description: "Search query." },
+        priorityPaths: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 1000 },
+          maxItems: 50,
+          description: "Optional vault paths to boost in relevance ranking."
+        },
+        pinnedPaths: {
+          type: "array",
+          items: { type: "string", minLength: 1, maxLength: 1000 },
+          maxItems: 20,
+          description: "Optional vault paths to include as best-matching pinned excerpts."
+        },
+        skipCutoff: {
+          type: "boolean",
+          description: "When true, skips the configured relevance score cutoff for this search."
+        }
+      },
+      required: ["query"],
+      additionalProperties: false
+    }
+  }
+};
 const VAULT_FILENAMES_SEARCH_TOOL = {
   type: "function",
   function: {
@@ -137,7 +168,7 @@ const ASK_USER_TOOL = {
 const READ_ONLY_TOOL_NAMES = [
   "vault_embeddings_search", "vault_filenames_search", "vault_list_files", "vault_obsidian_search", "vault_read_file"
 ];
-const DEFINITIONS = [VAULT_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
+const DEFINITIONS = [VAULT_EMBEDDINGS_SEARCH_TOOL, ADJUSTED_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
   VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, INSPECT_FILE_TOOL, PRIORITIZE_EMBEDDING_TOOL,
   READ_ATTACHMENT_TOOL, ASK_USER_TOOL];
 
@@ -146,7 +177,7 @@ function toolDescription(name) {
 }
 
 module.exports = {
-  VAULT_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
+  VAULT_EMBEDDINGS_SEARCH_TOOL, ADJUSTED_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
   VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, INSPECT_FILE_TOOL, PRIORITIZE_EMBEDDING_TOOL,
   READ_ATTACHMENT_TOOL, ASK_USER_TOOL,
   READ_ONLY_TOOL_NAMES, DEFINITIONS, toolDescription

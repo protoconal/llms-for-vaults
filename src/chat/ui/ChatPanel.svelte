@@ -7,7 +7,9 @@
   import SentRequests from "./SentRequests.svelte";
   import ToolPermissionPrompt from "./ToolPermissionPrompt.svelte";
   import SensitiveContentPrompt from "./SensitiveContentPrompt.svelte";
+  import NotePicker from "./NotePicker.svelte";
   import { MESSAGE_LIMIT } from "../session/chat-attachments";
+  import { isArchivePath } from "../../vault/archive-path";
   import { skillCommand } from "../../vault/skills";
   import { usesActiveNote, usesVault } from "../session/context-mode";
   import { ruleColor } from "../../settings/rule-colors";
@@ -26,6 +28,11 @@
   let menuOpen = $state(false);
   let toolActionsOpen = $state(false);
   let noteDefaultsOpen = $state(false);
+  let priorityPickerOpen = $state(false);
+  let priorityDraftNote = $state("");
+  let priorityDraftMode = $state("high");
+  let priorityDraftScope = $state("message");
+  let messagePriorities = $state([]);
   let slashIndex = $state(0);
   let slashDismissed = $state(false);
   let scroller;
@@ -71,6 +78,7 @@
       noteDefaults,
       unredactedDisclosures: Object.fromEntries([...(session.unredactedDisclosures || [])].map(([path, origins]) => [path, [...origins]])),
       sessionToolPolicies: [...(session.sessionToolPolicies || [])].map(([toolName, policy]) => ({ toolName, policy })),
+      notePriorities: [...(session.notePriorities || [])].map(([path, mode]) => ({ path, mode })),
       toolActions: session.toolActionsSummary(),
       noteDefaultsSummary: session.noteDefaultsSummary(),
       usage: { ...session.usage },
@@ -153,15 +161,36 @@
     saveAttachment(attachment);
   }
 
+  const availableVaultNotes = $derived.by(() => {
+    const files = app?.vault?.getMarkdownFiles?.() || [];
+    return files.map(file => file.path).filter(path => path && !isArchivePath(path)).sort((a, b) => a.localeCompare(b));
+  });
+  const totalPriorityCount = $derived(state.notePriorities.length + messagePriorities.length);
+  function addPrioritySelection(path = priorityDraftNote) {
+    if (!path) return;
+    if (priorityDraftScope === "chat") {
+      session.setNotePriority(path, priorityDraftMode);
+    } else {
+      messagePriorities = [...messagePriorities.filter(item => item.path !== path), { path, mode: priorityDraftMode }];
+    }
+    priorityDraftNote = "";
+  }
+  function removeMessagePriority(path) {
+    messagePriorities = messagePriorities.filter(item => item.path !== path);
+  }
   async function submit() {
     const text = draft;
     const selected = attachments.slice();
+    const msgNotes = messagePriorities.slice();
+    const priorityPaths = msgNotes.filter(item => item.mode === "high").map(item => item.path);
+    const pinnedPaths = msgNotes.filter(item => item.mode === "pin").map(item => item.path);
     if ((!text.trim() && !selected.length) || selected.some(item => !item.path) || submitting || state.loading || state.storageError) return;
     submitting = true;
     try {
-      if (await session.send(text, selected.map(item => item.path))) {
+      if (await session.send(text, selected.map(item => item.path), { priorityPaths, pinnedPaths })) {
         if (draft === text) draft = "";
         attachments = attachments.filter(item => !selected.includes(item));
+        messagePriorities = messagePriorities.filter(item => !msgNotes.includes(item));
       }
     }
     finally { submitting = false; }
@@ -555,6 +584,47 @@
       {#if attachments.length}
         <span class="attachment-notice">Attachments will be indexed with your configured embedding provider before sending. Retrieval is enabled for this message.</span>
       {/if}
+      {#if messagePriorities.length || state.notePriorities.length}
+        <div class="priority-chips" aria-label="Prioritized and pinned notes">
+          {#each state.notePriorities as item (`chat:${item.path}`)}
+            <span class="priority-chip chat">
+              <strong>{item.mode === "pin" ? "Pin" : "High"} (chat)</strong> {item.path}
+              <button type="button" aria-label="Remove chat priority for {item.path}" onclick={() => session.setNotePriority(item.path, "normal")}>×</button>
+            </span>
+          {/each}
+          {#each messagePriorities as item (`msg:${item.path}`)}
+            <span class="priority-chip">
+              <strong>{item.mode === "pin" ? "Pin" : "High"}</strong> {item.path}
+              <button type="button" aria-label="Remove message priority for {item.path}" onclick={() => removeMessagePriority(item.path)}>×</button>
+            </span>
+          {/each}
+        </div>
+      {/if}
+      {#if priorityPickerOpen}
+        <div class="priority-panel" aria-label="Prioritize or pin notes">
+          <div class="priority-panel-header">
+            <strong>Prioritize or pin notes</strong>
+            <span class="muted">Automatically uses adjusted embeddings search.</span>
+            <button type="button" onclick={() => priorityPickerOpen = false}>Close</button>
+          </div>
+          <NotePicker notes={availableVaultNotes} activeNotePath={app?.workspace?.getActiveFile?.()?.path || ""}
+            selected={priorityDraftNote} listId="{tooltipId}-priority-notes" onselect={path => { priorityDraftNote = path; }} />
+          <div class="priority-controls">
+            <select aria-label="Priority level" bind:value={priorityDraftMode}>
+              <option value="high">High priority (boost)</option>
+              <option value="pin">Pin (include excerpt)</option>
+            </select>
+            <select aria-label="Priority scope" bind:value={priorityDraftScope}>
+              <option value="message">This message</option>
+              <option value="chat">This chat</option>
+            </select>
+            <button type="button" disabled={!priorityDraftNote} onclick={() => addPrioritySelection()}>Add</button>
+            {#if state.notePriorities.length}
+              <button type="button" onclick={() => session.clearNotePriorities()}>Clear chat notes</button>
+            {/if}
+          </div>
+        </div>
+      {/if}
       <textarea rows="1" aria-label="Chat message" placeholder="Message your vault… (type / for skills)" maxlength={MESSAGE_LIMIT} bind:value={draft} onpaste={onPaste} onkeydown={onKey} bind:this={input}></textarea>
       <div class="actions">
         <div class="chips">
@@ -577,6 +647,11 @@
               </button>
             {/each}
           </div>
+          <button type="button" class="priority-toggle" aria-expanded={priorityPickerOpen}
+            title="Prioritize or pin notes for adjusted embeddings search"
+            onclick={() => priorityPickerOpen = !priorityPickerOpen}>
+            Notes{#if totalPriorityCount} ({totalPriorityCount}){/if}
+          </button>
           {#if state.skillId}
             {@const activeSkill = state.skills.find(item => item.id === state.skillId)}
             {#if activeSkill}
@@ -751,6 +826,18 @@
   .attachment span { flex: 1; overflow-wrap: anywhere; }
   .attachment button { height: auto; padding: 3px 6px; }
   .attachment-notice { color: var(--text-muted); font-size: var(--font-ui-smaller); }
+  .priority-toggle { height: auto; padding: 4px 8px; font-size: var(--font-ui-smaller); }
+  .priority-chips { display: flex; flex-wrap: wrap; gap: 6px; font-size: var(--font-ui-smaller); }
+  .priority-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 6px;
+    border: 1px solid var(--background-modifier-border); background: var(--background-secondary); }
+  .priority-chip.chat { border-color: var(--interactive-accent); }
+  .priority-chip button { height: auto; padding: 0 3px; border: 0; background: transparent; box-shadow: none; }
+  .priority-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px; border-radius: 8px;
+    border: 1px solid var(--background-modifier-border); background: var(--background-secondary); font-size: var(--font-ui-smaller); }
+  .priority-panel-header, .priority-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .priority-panel-header strong { margin-right: 4px; }
+  .priority-panel-header button { margin-left: auto; height: auto; padding: 2px 6px; }
+  .priority-controls select, .priority-controls button { height: auto; padding: 3px 6px; font-size: var(--font-ui-smaller); }
   .send { background: var(--llms-accent-fill); color: var(--text-on-accent); }
   .send:disabled { opacity: 0.5; }
 

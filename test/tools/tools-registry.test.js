@@ -12,7 +12,7 @@ test("tool registry exposes only tools with a handler and validates arguments pe
   assert.deepEqual(availableTools({}), []);
   assert.deepEqual(availableTools({ readFile() {}, askUser() {} }).map(tool => tool.function.name), ["vault_read_file", "ask_user"]);
   assert.ok(chatInputEstimate([], { readFile() {} }) > chatInputEstimate([]));
-  assert.equal(getToolDefinitions().length, 9);
+  assert.equal(getToolDefinitions().length, 10);
   assert.equal(toolByName("ask_user").interactive, true);
   assert.equal(toolByName("vault_read_file").parse({ path: "a.md" }).offset, 0);
   assert.deepEqual(toolByName("inspect_file").parse({ path: "a.md" }), { path: "a.md" });

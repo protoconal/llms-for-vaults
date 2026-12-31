@@ -1,7 +1,7 @@
 const { estimatedTokens } = require("../models/limits");
 const { ToolRegistry } = require("./registry");
 const { compileMcpInputSchema } = require("../mcp/schema");
-const { VAULT_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
+const { VAULT_EMBEDDINGS_SEARCH_TOOL, ADJUSTED_EMBEDDINGS_SEARCH_TOOL, VAULT_FILENAMES_SEARCH_TOOL, VAULT_LIST_FILES_TOOL,
   VAULT_OBSIDIAN_SEARCH_TOOL, VAULT_READ_FILE_TOOL, INSPECT_FILE_TOOL, PRIORITIZE_EMBEDDING_TOOL,
   READ_ATTACHMENT_TOOL, ASK_USER_TOOL } = require("./definitions");
 // One entry per tool: its schema, the chat option that supplies its handler, an argument validator, and
@@ -10,6 +10,9 @@ const TOOLS = [
   { definition: VAULT_EMBEDDINGS_SEARCH_TOOL, option: "searchVault",
     parse: compileToolArguments(VAULT_EMBEDDINGS_SEARCH_TOOL, searchArgumentsError,
       args => args.query, validateSearchArguments) },
+  { definition: ADJUSTED_EMBEDDINGS_SEARCH_TOOL, option: "searchVaultAdjusted",
+    parse: compileToolArguments(ADJUSTED_EMBEDDINGS_SEARCH_TOOL, searchArgumentsError,
+      adjustedSearchArguments, validateAdjustedSearchArguments) },
   { definition: VAULT_FILENAMES_SEARCH_TOOL, option: "searchFilenames",
     parse: compileToolArguments(VAULT_FILENAMES_SEARCH_TOOL, searchArgumentsError,
       args => args.query, validateSearchArguments) },
@@ -106,6 +109,24 @@ function searchArgumentsError() {
 
 function validateSearchArguments(args) {
   if (!args.query.trim() || args.query.length > 2000) throw new Error(searchArgumentsError());
+}
+
+function validateAdjustedSearchArguments(args) {
+  validateSearchArguments(args);
+  for (const list of [args.priorityPaths, args.pinnedPaths]) {
+    if (list !== undefined && list.some(path => !path.trim() || path.length > 1000)) {
+      throw new Error(searchArgumentsError());
+    }
+  }
+}
+
+function adjustedSearchArguments(args) {
+  return {
+    query: args.query,
+    priorityPaths: Array.isArray(args.priorityPaths) ? args.priorityPaths : [],
+    pinnedPaths: Array.isArray(args.pinnedPaths) ? args.pinnedPaths : [],
+    skipCutoff: args.skipCutoff === true
+  };
 }
 
 function listFilesArgumentsError() {

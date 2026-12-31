@@ -144,7 +144,7 @@ class LocalStore {
     if (!c) return;
     for (const id of ids) if (id in c.chunks) { delete c.chunks[id]; entry.dirty = true; entry.revision++; }
   }
-  async search(vector, limit = 5) {
+  async search(vector, limit = 5, { includeScores = false } = {}) {
     const { c } = await this.collection();
     if (!c) return [];
     if (c.dimensions && c.dimensions !== vector.length) throw new CollectionMismatchError();
@@ -166,7 +166,7 @@ class LocalStore {
       top.splice(at, 0, hit);
       if (top.length > limit) top.pop();
     }
-    return top.map(({ path, text }) => ({ path, text }));
+    return top.map(({ path, text, score }) => includeScores ? { path, text, score } : { path, text });
   }
   async flush() {
     const entry = await this.file();

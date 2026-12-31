@@ -29,6 +29,7 @@ class ChatSession {
   constructor(plugin, models, sessionId = "default") {
     this.plugin = plugin;
     this.models = models;
+    this.sessionId = sessionId;
     this.history = [];
     this.messages = [];
     this.transcript = [];
@@ -51,6 +52,7 @@ class ChatSession {
     this.noteAllowStamps = this.noteDefaults.stamps;
     this.unredactedDisclosures = new Map();
     this.sessionToolPolicies = new Map();
+    this.notePriorities = new Map();
     this.requestTraces = new WeakMap();
     this.requestTraceEntries = [];
     this.reasoningTraces = new WeakMap();
@@ -97,6 +99,7 @@ class ChatSession {
       summary: this.summary, dirty: this.dirty, usage: this.usage,
       ...this.noteDefaults.toJSON(),
       sessionToolPolicies: Object.fromEntries(this.sessionToolPolicies),
+      notePriorities: Object.fromEntries(this.notePriorities),
       archive: this.archive ? { path: this.archive.file.path, content: this.archive.content } : null
     };
   }
@@ -163,6 +166,11 @@ class ChatSession {
         if (state.sessionToolPolicies && typeof state.sessionToolPolicies === "object") {
           for (const [toolName, policy] of Object.entries(state.sessionToolPolicies)) {
             if (TOOL_POLICY_VALUES.includes(policy)) this.sessionToolPolicies.set(toolName, policy);
+          }
+        }
+        if (state.notePriorities && typeof state.notePriorities === "object") {
+          for (const [path, mode] of Object.entries(state.notePriorities)) {
+            if (mode === "high" || mode === "pin") this.notePriorities.set(path, mode);
           }
         }
         if (state.archive) {
@@ -440,6 +448,24 @@ class ChatSession {
     this.emit();
     this.persistDefaultsQuietly();
   }
+  setNotePriority(path, mode) {
+    if (typeof path !== "string" || !path.trim()) return;
+    if (!mode || mode === "normal") {
+      this.notePriorities.delete(path);
+    } else if (mode === "high" || mode === "pin") {
+      this.notePriorities.set(path, mode);
+    } else {
+      return;
+    }
+    this.emit();
+    this.persistDefaultsQuietly();
+  }
+  clearNotePriorities() {
+    if (!this.notePriorities.size) return;
+    this.notePriorities.clear();
+    this.emit();
+    this.persistDefaultsQuietly();
+  }
   toolActionsSummary() {
     return summarizeToolActions(this);
   }
@@ -581,6 +607,7 @@ class ChatSession {
     this.noteDefaults.clear();
     this.unredactedDisclosures.clear();
     this.sessionToolPolicies.clear();
+    this.notePriorities.clear();
     this.usage = emptyUsage();
     await this.exclusive(() => this.persistQuietly());
     this.emit();
@@ -667,15 +694,30 @@ class ChatSession {
     return (await createAttachment(this.plugin.app.vault, text, "message")).path;
   }
   // Success means the input is durably queued, not that the provider answered.
-  async send(question, attachments = []) {
+  async send(question, attachments = [], noteOptions = {}) {
     if (!Array.isArray(attachments) || attachments.some(path => typeof path !== "string")) {
       throw new Error("Invalid chat attachments.");
     }
+    const extraPriority = Array.isArray(noteOptions?.priorityPaths) ? noteOptions.priorityPaths : [];
+    const extraPinned = Array.isArray(noteOptions?.pinnedPaths) ? noteOptions.pinnedPaths : [];
+    if (extraPriority.some(path => typeof path !== "string") || extraPinned.some(path => typeof path !== "string")) {
+      throw new Error("Invalid note priority selections.");
+    }
+    const prioritySet = new Set(extraPriority);
+    const pinnedSet = new Set(extraPinned);
+    for (const [path, mode] of this.notePriorities) {
+      if (mode === "pin") pinnedSet.add(path);
+      else if (mode === "high") prioritySet.add(path);
+    }
+    for (const path of pinnedSet) prioritySet.delete(path);
+    const priorityPaths = [...prioritySet];
+    const pinnedPaths = [...pinnedSet];
     if (typeof question !== "string" || (!question.trim() && !attachments.length)) return false;
     if (question.length > MESSAGE_LIMIT) { new Notice(`Messages are limited to ${MESSAGE_LIMIT} characters.`); return false; }
     const slash = parseSlashSkill(question, this.skills);
     const skill = slash ? slash.skill : (this.skills.find(s => s.id === this.skillId) || null);
-    let contextMode = attachments.length
+    const hasAdjustedNotes = attachments.length > 0 || priorityPaths.length > 0 || pinnedPaths.length > 0;
+    let contextMode = hasAdjustedNotes
       ? (usesActiveNote(this.contextMode) ? "both" : "retrieval")
       : this.contextMode;
     if (slash) {
@@ -693,6 +735,8 @@ class ChatSession {
       ? `${promptText}${promptText.trim() ? "\n\n" : ""}Attached notes: ${attachments.map(path => `[[${path}]]`).join(", ")}`
       : promptText;
     const job = { id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, question: attachedQuestion, contextMode, attachments,
+      ...(priorityPaths.length && { priorityPaths }),
+      ...(pinnedPaths.length && { pinnedPaths }),
       skill: skill ? JSON.parse(JSON.stringify(skill)) : null, activeNotePath: file ? file.path : null,
       toolsEnabled: true, status: "queued", error: "", started: false };
     await this.ready;

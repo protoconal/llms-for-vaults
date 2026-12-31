@@ -1,12 +1,15 @@
 const { pluginDataPath } = require("../../shared/plugin-paths");
 const { SnapshotFile } = require("../../shared/snapshot-file");
 const { ChatQueueStore } = require("./chat-queue-store");
+const { isAutoNameEligible, sanitizeChatTitle } = require("./chat-naming");
 
 function invalidList(record) {
   return !Array.isArray(record.items) || !record.items.length ||
     !record.items.every(item => item && typeof item.id === "string" &&
       /^(?:default|s-[a-z0-9-]+)$/.test(item.id) &&
-      typeof item.name === "string" && !!item.name.trim()) ||
+      typeof item.name === "string" && !!item.name.trim() &&
+      (item.manualName === undefined || typeof item.manualName === "boolean") &&
+      (item.autoNamed === undefined || typeof item.autoNamed === "boolean")) ||
     new Set(record.items.map(item => item.id)).size !== record.items.length ||
     !record.items.some(item => item.id === record.currentId);
 }
@@ -196,10 +199,28 @@ class ChatSessionManager {
       name = name.trim();
       if (!name || name.length > 100) throw new Error("Chat name must contain 1 to 100 characters.");
       if (!this.items.some(item => item.id === id)) throw new Error("Chat session not found.");
-      const items = this.items.map(item => item.id === id ? { ...item, name } : item);
+      const items = this.items.map(item => {
+        if (item.id !== id) return item;
+        const next = { ...item, name, manualName: true };
+        delete next.autoNamed;
+        return next;
+      });
       await this.save(items, this.currentId);
       this.items = items;
       this.emit();
+    });
+  }
+  autoRename(id, name) {
+    return this.run(async () => {
+      const target = this.items.find(item => item.id === id);
+      if (!isAutoNameEligible(target)) return false;
+      const sanitized = sanitizeChatTitle(name, 100);
+      if (!sanitized || sanitized.length > 100) return false;
+      const items = this.items.map(item => item.id === id ? { ...item, name: sanitized, autoNamed: true } : item);
+      await this.save(items, this.currentId);
+      this.items = items;
+      this.emit();
+      return true;
     });
   }
   remove(id) {

@@ -216,7 +216,7 @@ class SQLiteStore {
     if (!ids.length) return;
     await this.execute(`BEGIN IMMEDIATE; DELETE FROM chunk_vectors WHERE collection=${this.collection} AND id IN (${ids.map(sqlText).join(",")}); COMMIT;`);
   }
-  async search(vector, limit = 5) {
+  async search(vector, limit = 5, { includeScores = false } = {}) {
     const encoded = vectorLiteral(vector);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Invalid search limit.");
     // Rank rowids first and fetch the payload only for winners, so long note text stays out of the top-k sorter.
@@ -224,20 +224,23 @@ class SQLiteStore {
     // those candidates are rescored by cosine; otherwise every vector is scored exactly.
     const candidates = Math.max(MIN_BINARY_CANDIDATES, limit * BINARY_RESCORE_FACTOR);
     const binary = this.settings.sqliteBinarySearch !== false && vector.length % 8 === 0;
+    const scoreSelect = includeScores ? ",\n             1.0 - vec_distance_cosine(chunk_vectors.embedding, " + encoded + ") AS score" : "";
+    const exactScoreSelect = includeScores ? ",\n             1.0 - vec_distance_cosine(embedding, " + encoded + ") AS score" : "";
     // Restore the bit subtype after the scalar subquery, where SQLite can strip it from the BLOB.
     const ranked = binary ? `
-        SELECT chunk_vectors.rowid FROM (
+        SELECT chunk_vectors.rowid${scoreSelect} FROM (
           SELECT chunk FROM chunk_bits WHERE collection=${this.collection}
           ORDER BY vec_distance_hamming(vec_bit(bits), vec_bit((SELECT vec_quantize_binary(${encoded})))) ASC, chunk ASC
           LIMIT ${candidates}
         ) AS candidates JOIN chunk_vectors ON chunk_vectors.rowid=candidates.chunk
         ORDER BY vec_distance_cosine(chunk_vectors.embedding, ${encoded}) ASC, chunk_vectors.id ASC LIMIT ${limit}` : `
-        SELECT rowid FROM chunk_vectors WHERE collection=${this.collection}
+        SELECT rowid${exactScoreSelect} FROM chunk_vectors WHERE collection=${this.collection}
         ORDER BY vec_distance_cosine(embedding, ${encoded}) ASC, id ASC LIMIT ${limit}`;
+    const outerScore = includeScores ? ",\n             ranked.score AS score" : "";
     return this.execute(`
       INSERT INTO collection_guard SELECT CASE WHEN dimensions=${vector.length} THEN 1 ELSE 0 END FROM collections WHERE name=${this.collection};
       SELECT (SELECT path FROM chunk_vectors WHERE rowid=ranked.rowid) AS path,
-             (SELECT text FROM chunk_vectors WHERE rowid=ranked.rowid) AS text
+             (SELECT text FROM chunk_vectors WHERE rowid=ranked.rowid) AS text${outerScore}
       FROM (${ranked}
       ) AS ranked;
     `);

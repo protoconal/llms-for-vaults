@@ -18,6 +18,13 @@ const validSessionToolPolicies = value => value === undefined || (
   value && typeof value === "object" && !Array.isArray(value) &&
   Object.values(value).every(policy => TOOL_POLICY_VALUES.includes(policy))
 );
+const validNotePriorities = value => value === undefined || (
+  value && typeof value === "object" && !Array.isArray(value) &&
+  Object.values(value).every(mode => mode === "high" || mode === "pin")
+);
+const validPathList = value => value === undefined || (
+  Array.isArray(value) && value.every(path => typeof path === "string")
+);
 
 function invalidState(state) {
   return !state || !Array.isArray(state.queue) ||
@@ -29,13 +36,16 @@ function invalidState(state) {
     !validNotePiiActions(state.notePiiActions) ||
     !validNoteAllowStamps(state.noteAllowStamps) ||
     !validSessionToolPolicies(state.sessionToolPolicies) ||
+    !validNotePriorities(state.notePriorities) ||
     !state.queue.every(job => job && typeof job.id === "string" && typeof job.question === "string" &&
       ["queued", "running", "failed"].includes(job.status) &&
       CONTEXT_MODES.includes(job.contextMode) &&
       (job.activeNotePath === null || typeof job.activeNotePath === "string") &&
       (job.skill === null || (job.skill && typeof job.skill === "object")) &&
       (job.toolsEnabled === undefined || typeof job.toolsEnabled === "boolean") &&
-      (job.attachments === undefined || (Array.isArray(job.attachments) && job.attachments.every(path => typeof path === "string"))) &&
+      validPathList(job.attachments) &&
+      validPathList(job.priorityPaths) &&
+      validPathList(job.pinnedPaths) &&
       (job.pendingResult === undefined || (job.pendingResult && typeof job.pendingResult.answer === "string" &&
         typeof job.pendingResult.summary === "string" &&
         validMessages(job.pendingResult.history, ["user", "assistant"]) &&

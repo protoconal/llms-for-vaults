@@ -1,4 +1,5 @@
 const { endpoint, jsonRequest } = require("../models/http");
+const { cosineSimilarity } = require("./scoring");
 
 const PAGE_SIZE = 1000;
 const PAGE_CONCURRENCY = 4;
@@ -86,17 +87,24 @@ class ChromaStore {
     const entries = await this.list();
     return { store: "ChromaDB", chunks: entries.length, notes: new Set(entries.map(e => e.path)).size, textBytes: null, fileBytes: null };
   }
-  async search(vector, limit = 5) {
+  async search(vector, limit = 5, { includeScores = false } = {}) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw new Error("Invalid search limit.");
+    const include = includeScores ? ["documents", "metadatas", "embeddings"] : ["documents", "metadatas"];
     const result = await this.collectionRequest("/query", "POST", {
-      query_embeddings: [vector], n_results: limit, include: ["documents", "metadatas"]
+      query_embeddings: [vector], n_results: limit, include
     });
     const documents = result.documents && result.documents[0];
     const metadatas = result.metadatas && result.metadatas[0];
+    const embeddings = includeScores && result.embeddings ? result.embeddings[0] : null;
     if (!Array.isArray(documents) || !Array.isArray(metadatas) || documents.length !== metadatas.length) {
       throw new Error("ChromaDB returned invalid search results.");
     }
-    return documents.map((text, i) => ({ text, path: metadatas[i] && metadatas[i].path }));
+    return documents.map((text, i) => {
+      const path = metadatas[i] && metadatas[i].path;
+      if (!includeScores) return { text, path };
+      const score = Array.isArray(embeddings) ? cosineSimilarity(vector, embeddings[i]) : null;
+      return score === null ? { text, path } : { text, path, score };
+    });
   }
 }
 
