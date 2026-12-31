@@ -1,5 +1,4 @@
 const { compiledRe2 } = require("../shared/re2-cache");
-const { RE2 } = require("re2-wasm");
 const { ALL_VAULT_CONTENT } = require("./pii-rules");
 const { MCP_RESULT_PREFIX } = require("../mcp/chat-tools");
 
@@ -8,32 +7,214 @@ const MAX_MATCH_DISPLAY_LENGTH = 120;
 const MAX_CONTEXT_DISPLAY_LENGTH = 160;
 const CONTEXT_RADIUS = 80;
 const MAX_JSON_SCAN_DEPTH = 4;
-const JSON_STRING_TOKEN = new RE2('^"(?:\\\\.|[^"\\\\])*"', "u");
-const JSON_TOKEN_WINDOW = 1024;
+const JSON_ESCAPE_PATTERN = /\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])/;
+// Keep chunks well below re2-wasm's heap limit even for worst-case 3-byte UTF-8 text.
+const RE2_CHUNK_CHARS = 1024 * 1024;
+const RE2_CHUNK_OVERLAP_CHARS = 4 * 1024;
+
+function isHexDigit(code) {
+  return (code >= 0x30 && code <= 0x39) || (code >= 0x41 && code <= 0x46) || (code >= 0x61 && code <= 0x66);
+}
+
+function isJsonWhitespace(code) {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
+}
+
+function isDigit(code) {
+  return code >= 0x30 && code <= 0x39;
+}
+
+function jsonStringEnd(text, start) {
+  let i = start + 1;
+  let hasEscape = false;
+  while (i < text.length) {
+    const ch = text.charCodeAt(i);
+    if (ch === 0x22) return { end: i + 1, hasEscape };
+    if (ch < 0x20) return null;
+    if (ch === 0x5c) {
+      if (i + 1 >= text.length) return null;
+      const esc = text.charCodeAt(i + 1);
+      if (esc === 0x75) {
+        if (i + 5 >= text.length || !isHexDigit(text.charCodeAt(i + 2)) ||
+            !isHexDigit(text.charCodeAt(i + 3)) || !isHexDigit(text.charCodeAt(i + 4)) ||
+            !isHexDigit(text.charCodeAt(i + 5))) {
+          return null;
+        }
+        hasEscape = true;
+        i += 6;
+        continue;
+      }
+      if (esc === 0x22 || esc === 0x5c || esc === 0x2f || esc === 0x62 ||
+          esc === 0x66 || esc === 0x6e || esc === 0x72 || esc === 0x74) {
+        hasEscape = true;
+        i += 2;
+        continue;
+      }
+      return null;
+    }
+    i++;
+  }
+  return null;
+}
+
+function jsonNumberEnd(text, start) {
+  let i = start;
+  if (text.charCodeAt(i) === 0x2d) i++;
+  if (i >= text.length) return -1;
+  if (text.charCodeAt(i) === 0x30) {
+    i++;
+  } else if (text.charCodeAt(i) >= 0x31 && text.charCodeAt(i) <= 0x39) {
+    i++;
+    while (i < text.length && isDigit(text.charCodeAt(i))) i++;
+  } else {
+    return -1;
+  }
+  if (i < text.length && text.charCodeAt(i) === 0x2e) {
+    i++;
+    if (i >= text.length || !isDigit(text.charCodeAt(i))) return -1;
+    while (i < text.length && isDigit(text.charCodeAt(i))) i++;
+  }
+  if (i < text.length && (text.charCodeAt(i) === 0x65 || text.charCodeAt(i) === 0x45)) {
+    i++;
+    if (i < text.length && (text.charCodeAt(i) === 0x2b || text.charCodeAt(i) === 0x2d)) i++;
+    if (i >= text.length || !isDigit(text.charCodeAt(i))) return -1;
+    while (i < text.length && isDigit(text.charCodeAt(i))) i++;
+  }
+  return i;
+}
+
+// Iterative RFC 8259 scanner; records still-open container offsets on failure so callers stay O(n).
+function jsonContainerEnd(text, start, failedStarts) {
+  const first = text.charCodeAt(start);
+  const stack = [{ pos: start, type: first, state: first === 0x7b ? "obj-start" : "arr-start" }];
+  let i = start + 1;
+  let hasEscape = false;
+  const fail = () => {
+    for (const frame of stack) failedStarts.add(frame.pos);
+    return null;
+  };
+  while (i < text.length) {
+    while (i < text.length && isJsonWhitespace(text.charCodeAt(i))) i++;
+    if (i >= text.length) return fail();
+    const frame = stack[stack.length - 1];
+    const ch = text.charCodeAt(i);
+    if (frame.state === "obj-start" || frame.state === "obj-key") {
+      if (ch === 0x7d && frame.state === "obj-start") {
+        stack.pop();
+        i++;
+        if (!stack.length) return { end: i, hasEscape };
+        continue;
+      }
+      if (ch !== 0x22) return fail();
+      const parsed = jsonStringEnd(text, i);
+      if (!parsed) return fail();
+      hasEscape ||= parsed.hasEscape;
+      frame.state = "obj-colon";
+      i = parsed.end;
+      continue;
+    }
+    if (frame.state === "obj-colon") {
+      if (ch !== 0x3a) return fail();
+      frame.state = "obj-val";
+      i++;
+      continue;
+    }
+    if (frame.state === "obj-after") {
+      if (ch === 0x7d) {
+        stack.pop();
+        i++;
+        if (!stack.length) return { end: i, hasEscape };
+        continue;
+      }
+      if (ch !== 0x2c) return fail();
+      frame.state = "obj-key";
+      i++;
+      continue;
+    }
+    if (frame.state === "arr-after") {
+      if (ch === 0x5d) {
+        stack.pop();
+        i++;
+        if (!stack.length) return { end: i, hasEscape };
+        continue;
+      }
+      if (ch !== 0x2c) return fail();
+      frame.state = "arr-val";
+      i++;
+      continue;
+    }
+    if (ch === 0x5d && frame.state === "arr-start") {
+      stack.pop();
+      i++;
+      if (!stack.length) return { end: i, hasEscape };
+      continue;
+    }
+    frame.state = frame.type === 0x7b ? "obj-after" : "arr-after";
+    if (ch === 0x7b || ch === 0x5b) {
+      stack.push({ pos: i, type: ch, state: ch === 0x7b ? "obj-start" : "arr-start" });
+      i++;
+    } else if (ch === 0x22) {
+      const parsed = jsonStringEnd(text, i);
+      if (!parsed) return fail();
+      hasEscape ||= parsed.hasEscape;
+      i = parsed.end;
+    } else if (ch === 0x74 && text.startsWith("true", i)) {
+      i += 4;
+    } else if (ch === 0x66 && text.startsWith("false", i)) {
+      i += 5;
+    } else if (ch === 0x6e && text.startsWith("null", i)) {
+      i += 4;
+    } else {
+      const numEnd = jsonNumberEnd(text, i);
+      if (numEnd < 0) return fail();
+      i = numEnd;
+    }
+  }
+  return fail();
+}
+
+function* findEmbeddedJsonSpans(text) {
+  const failedStarts = new Set();
+  let i = 0;
+  while (i < text.length) {
+    const ch = text.charCodeAt(i);
+    if (ch === 0x7b || ch === 0x5b) {
+      if (!failedStarts.has(i)) {
+        const parsed = jsonContainerEnd(text, i, failedStarts);
+        if (parsed) {
+          if (parsed.hasEscape) yield { kind: "container", start: i, end: parsed.end };
+          i = parsed.end;
+          continue;
+        }
+      }
+      i++;
+      continue;
+    }
+    if (ch === 0x22) {
+      const parsed = jsonStringEnd(text, i);
+      if (parsed) {
+        if (parsed.hasEscape) yield { kind: "string", start: i, end: parsed.end };
+        i = parsed.end;
+        continue;
+      }
+    }
+    i++;
+  }
+}
 
 function* jsonStringSpans(text) {
-  // RE2 cannot represent unpaired surrogates, but replacement preserves UTF-16 offsets.
-  const safeText = text.toWellFormed();
   let offset = 0;
-  while ((offset = safeText.indexOf('"', offset)) !== -1) {
-    const start = offset;
-    let size = JSON_TOKEN_WINDOW;
-    let match;
-    while (!match) {
-      let end = Math.min(start + size, safeText.length);
-      if (end < safeText.length && safeText.codePointAt(end - 1) > 0xffff) end++;
-      match = JSON_STRING_TOKEN.exec(safeText.slice(start, end));
-      if (!match && end === safeText.length) throw new Error("Unable to scan a JSON string token.");
-      size *= 2;
-    }
-    offset = start + match[0].length;
-    yield { text: text.slice(start, offset), start, end: offset };
+  while ((offset = text.indexOf('"', offset)) !== -1) {
+    const parsed = jsonStringEnd(text, offset);
+    if (!parsed) throw new Error("Unable to scan a JSON string token.");
+    yield { text: text.slice(offset, parsed.end), start: offset, end: parsed.end };
+    offset = parsed.end;
   }
 }
 
 // Distinct matches of a global RE2 regex in `text`; zero-length matches are skipped.
 // Yields every non-empty match with UTF-16 start and end offsets (match.index counts code points).
-function* matchSpans(regex, text) {
+function* matchSingleChunk(regex, text) {
   let codePointIndex = 0;
   let utf16Index = 0;
   regex.lastIndex = 0;
@@ -44,6 +225,33 @@ function* matchSpans(regex, text) {
       codePointIndex++;
     }
     yield { text: match[0], start: utf16Index, end: utf16Index + match[0].length };
+  }
+}
+
+function* matchSpans(regex, text) {
+  if (text.length <= RE2_CHUNK_CHARS) {
+    yield* matchSingleChunk(regex, text);
+    return;
+  }
+  let coreStart = 0;
+  let lastEnd = 0;
+  while (coreStart < text.length) {
+    let coreEnd = Math.min(coreStart + RE2_CHUNK_CHARS, text.length);
+    if (coreEnd < text.length && text.codePointAt(coreEnd - 1) > 0xffff) coreEnd++;
+    let winStart = Math.max(0, coreStart - RE2_CHUNK_OVERLAP_CHARS);
+    if (winStart > 0 && text.codePointAt(winStart - 1) > 0xffff) winStart--;
+    let winEnd = Math.min(text.length, coreEnd + RE2_CHUNK_OVERLAP_CHARS);
+    if (winEnd < text.length && text.codePointAt(winEnd - 1) > 0xffff) winEnd++;
+    const chunk = text.slice(winStart, winEnd);
+    for (const span of matchSingleChunk(regex, chunk)) {
+      const start = winStart + span.start;
+      const end = winStart + span.end;
+      if (start >= coreEnd) break;
+      if (start < coreStart || start < lastEnd) continue;
+      lastEnd = end;
+      yield { text: span.text, start, end };
+    }
+    coreStart = coreEnd;
   }
 }
 
@@ -81,35 +289,77 @@ function spanSources(sources, start, end, decodedLength) {
   return containing ? [{ path: containing.path, start: 0, end: decodedLength }] : [];
 }
 
+function sliceSources(sources, start, end) {
+  if (!sources.length) return [];
+  const sliced = [];
+  for (const source of sources) {
+    const s = Math.max(source.start, start);
+    const e = Math.min(source.end, end);
+    if (s < e) sliced.push({ path: source.path, start: s - start, end: e - start });
+  }
+  return sliced;
+}
+
+function mapSourceOffset(pos, edits, biasEnd) {
+  let delta = 0;
+  for (const edit of edits) {
+    if (edit.end <= pos) {
+      delta += edit.newLength - (edit.end - edit.start);
+    } else if (edit.start < pos) {
+      return biasEnd ? edit.start + delta + edit.newLength : edit.start + delta;
+    } else {
+      break;
+    }
+  }
+  return pos + delta;
+}
+
+function remapSources(sources, edits) {
+  if (!sources.length || !edits.length) return sources;
+  const mapped = [];
+  for (const source of sources) {
+    const start = mapSourceOffset(source.start, edits, false);
+    const end = mapSourceOffset(source.end, edits, true);
+    if (start < end) mapped.push({ path: source.path, start, end });
+  }
+  return mapped;
+}
+
 // Unpacks JSON-encoded payloads and MCP result envelopes once for scanning or redaction.
-function walkTextValue(text, options, transformSegment) {
+function walkTextValue(text, options, transformSegment, knownJson = false) {
   const { sources = [], depth = 0, transformGap = null, transformPrefix = null } = options;
-  if (typeof text !== "string" || !text) return { text, changed: false, segments: [] };
-  if (depth >= MAX_JSON_SCAN_DEPTH && (isJsonContainer(text) || text.startsWith(MCP_RESULT_PREFIX) ||
-      /\\(?:u[0-9a-fA-F]{4}|["\\/bfnrt])/.test(text))) {
+  if (typeof text !== "string" || !text) return { text, changed: false, segments: [], sources };
+  if (depth >= MAX_JSON_SCAN_DEPTH && (knownJson || isJsonContainer(text) || text.startsWith(MCP_RESULT_PREFIX) ||
+      JSON_ESCAPE_PATTERN.test(text))) {
     const placeholder = "[PII_SCAN_DEPTH_LIMIT]";
+    const nextSources = spanSources(sources, 0, text.length, placeholder.length);
     return {
       text: placeholder,
       changed: true,
       depthExceeded: true,
-      segments: [{ text: placeholder, sources: spanSources(sources, 0, text.length, placeholder.length) }]
+      segments: [{ text: placeholder, sources: nextSources }],
+      sources: remapSources(sources, [{ start: 0, end: text.length, newLength: placeholder.length }])
     };
   }
-  if (depth < MAX_JSON_SCAN_DEPTH && isJsonContainer(text)) {
+  if (depth < MAX_JSON_SCAN_DEPTH && (knownJson || isJsonContainer(text))) {
     let output = "";
     let cursor = 0;
     let changed = false;
     let depthExceeded = false;
     let segments = [];
+    const edits = [];
     for (const token of jsonStringSpans(text)) {
       if (token.start > cursor) {
         const gap = text.slice(cursor, token.start);
         if (transformGap) {
-          const gapSources = spanSources(sources, cursor, token.start, gap.length);
+          const gapSources = sliceSources(sources, cursor, token.start);
           const transformedGap = transformGap(gap, gapSources);
           segments.push(...(transformedGap.segments || []));
           output += transformedGap.text;
-          changed ||= transformedGap.changed;
+          if (transformedGap.changed) {
+            changed = true;
+            edits.push({ start: cursor, end: token.start, newLength: transformedGap.text.length });
+          }
         } else {
           output += gap;
         }
@@ -122,8 +372,10 @@ function walkTextValue(text, options, transformSegment) {
       segments.push(...nested.segments);
       if (nested.depthExceeded) depthExceeded = true;
       if (nested.changed) {
-        output += JSON.stringify(nested.text);
+        const encoded = JSON.stringify(nested.text);
+        output += encoded;
         changed = true;
+        edits.push({ start: innerStart, end: innerEnd, newLength: encoded.length - 2 });
       } else {
         output += token.text;
       }
@@ -132,16 +384,19 @@ function walkTextValue(text, options, transformSegment) {
     if (cursor < text.length) {
       const gap = text.slice(cursor);
       if (transformGap) {
-        const gapSources = spanSources(sources, cursor, text.length, gap.length);
+        const gapSources = sliceSources(sources, cursor, text.length);
         const transformedGap = transformGap(gap, gapSources);
         segments.push(...(transformedGap.segments || []));
         output += transformedGap.text;
-        changed ||= transformedGap.changed;
+        if (transformedGap.changed) {
+          changed = true;
+          edits.push({ start: cursor, end: text.length, newLength: transformedGap.text.length });
+        }
       } else {
         output += gap;
       }
     }
-    return { text: changed ? output : text, changed, depthExceeded, segments };
+    return { text: changed ? output : text, changed, depthExceeded, segments, sources: changed ? remapSources(sources, edits) : sources };
   }
   if (depth < MAX_JSON_SCAN_DEPTH && !sources.length && text.startsWith(MCP_RESULT_PREFIX)) {
     const newline = text.indexOf("\n");
@@ -152,18 +407,86 @@ function walkTextValue(text, options, transformSegment) {
         const header = transformPrefix
           ? transformPrefix(headerText)
           : transformSegment(headerText, []);
-        const nested = walkTextValue(body, { ...options, sources: [], depth: depth + 1 }, transformSegment);
+        const nested = walkTextValue(body, { ...options, sources: [], depth: depth + 1 }, transformSegment, true);
         return {
           text: `${header.text}\n${nested.text}`,
           changed: header.changed || nested.changed,
           depthExceeded: !!nested.depthExceeded,
-          segments: [...(header.segments || []), ...nested.segments]
+          segments: [...(header.segments || []), ...nested.segments],
+          sources
         };
       }
     }
   }
+  if (depth < MAX_JSON_SCAN_DEPTH && JSON_ESCAPE_PATTERN.test(text)) {
+    let output = "";
+    let cursor = 0;
+    let changed = false;
+    let depthExceeded = false;
+    let segments = [];
+    const edits = [];
+    let sawSpan = false;
+    for (const span of findEmbeddedJsonSpans(text)) {
+      sawSpan = true;
+      if (span.start > cursor) {
+        const gap = text.slice(cursor, span.start);
+        const transformedGap = transformSegment(gap, sliceSources(sources, cursor, span.start));
+        segments.push(...(transformedGap.segments || []));
+        output += transformedGap.text;
+        if (transformedGap.changed) {
+          changed = true;
+          edits.push({ start: cursor, end: span.start, newLength: transformedGap.text.length });
+        }
+      }
+      const raw = text.slice(span.start, span.end);
+      if (span.kind === "container") {
+        const nested = walkTextValue(raw, { ...options, sources: sliceSources(sources, span.start, span.end), depth },
+          transformSegment, true);
+        segments.push(...nested.segments);
+        if (nested.depthExceeded) depthExceeded = true;
+        output += nested.text;
+        if (nested.changed) {
+          changed = true;
+          edits.push({ start: span.start, end: span.end, newLength: nested.text.length });
+        }
+      } else {
+        const decoded = JSON.parse(raw);
+        const tokenSources = spanSources(sources, span.start + 1, span.end - 1, decoded.length);
+        const nested = walkTextValue(decoded, { ...options, sources: tokenSources, depth: depth + 1 }, transformSegment);
+        segments.push(...nested.segments);
+        if (nested.depthExceeded) depthExceeded = true;
+        if (nested.changed) {
+          const encoded = JSON.stringify(nested.text);
+          output += encoded;
+          changed = true;
+          edits.push({ start: span.start + 1, end: span.end - 1, newLength: encoded.length - 2 });
+        } else {
+          output += raw;
+        }
+      }
+      cursor = span.end;
+    }
+    if (sawSpan) {
+      if (cursor < text.length) {
+        const gap = text.slice(cursor);
+        const transformedGap = transformSegment(gap, sliceSources(sources, cursor, text.length));
+        segments.push(...(transformedGap.segments || []));
+        output += transformedGap.text;
+        if (transformedGap.changed) {
+          changed = true;
+          edits.push({ start: cursor, end: text.length, newLength: transformedGap.text.length });
+        }
+      }
+      return { text: changed ? output : text, changed, depthExceeded, segments, sources: changed ? remapSources(sources, edits) : sources };
+    }
+  }
   const transformed = transformSegment(text, sources);
-  return { text: transformed.text, changed: transformed.changed, segments: transformed.segments || [] };
+  return {
+    text: transformed.text,
+    changed: transformed.changed,
+    segments: transformed.segments || [],
+    sources: transformed.sources || sources
+  };
 }
 
 // Unpacks JSON-encoded payloads so escape sequences like \n don't break regex boundaries such as \b.
@@ -323,7 +646,7 @@ function findSensitiveContent(messages, rules, approved = new WeakMap(), silence
 //   redactedPaths  when set, collects the paths of files whose text was redacted
 function redactString(text, context, sources = []) {
   const { activeRules, silenced = new Map(), onlyFileRules = null, redactedPaths = null } = context;
-  if (typeof text !== "string" || !text || !activeRules.length) return { text, changed: false };
+  if (typeof text !== "string" || !text || !activeRules.length) return { text, changed: false, sources };
   const spans = [];
   for (const { rule, regex } of activeRules) {
     for (const span of matchSpans(regex, text)) {
@@ -334,22 +657,26 @@ function redactString(text, context, sources = []) {
       spans.push({ start, end, replacement: `[REDACTED: ${rule.name}]`, path: source?.path });
     }
   }
-  if (!spans.length) return { text, changed: false };
+  if (!spans.length) return { text, changed: false, sources };
   spans.sort((a, b) => a.start - b.start || b.end - a.end);
   let output = "";
   let cursor = 0;
+  const edits = [];
   for (const span of spans) {
     if (span.start < cursor) continue;
     if (redactedPaths && span.path) redactedPaths.add(span.path);
     output += text.slice(cursor, span.start) + span.replacement;
+    edits.push({ start: span.start, end: span.end, newLength: span.replacement.length });
     cursor = span.end;
   }
   output += text.slice(cursor);
-  return { text: output, changed: true };
+  return { text: output, changed: true, sources: remapSources(sources, edits) };
 }
 
 function redactTextValue(text, context, sources = []) {
-  if (typeof text !== "string" || !text || !context.activeRules.length) return { text, changed: false };
+  if (typeof text !== "string" || !text || (!context.activeRules.length && !context.redactDepthLimit)) {
+    return { text, changed: false, sources };
+  }
   const transformGap = (gap, gapSources) => redactString(gap, context, gapSources);
   return walkTextValue(text, { sources, transformGap, transformPrefix: header => redactString(header, context) },
     (segment, segmentSources) => redactString(segment, context, segmentSources));
@@ -376,10 +703,16 @@ function redactValue(value, context, rootMessage = null) {
   const next = {};
   for (const [key, child] of Object.entries(value)) {
     const redactedKey = redactTextValue(key, context).text;
-    next[redactedKey] = rootMessage === value && key === "content" && typeof child === "string"
-      ? redactTextValue(child, context, Array.isArray(value.piiFileSources) ? value.piiFileSources : []).text
-      : redactedChild(child);
-    if (redactedKey !== key || next[redactedKey] !== child) changed = true;
+    let nextValue;
+    if (rootMessage === value && key === "content" && typeof child === "string") {
+      const redactedContent = redactTextValue(child, context, Array.isArray(value.piiFileSources) ? value.piiFileSources : []);
+      nextValue = redactedContent.text;
+      if (redactedContent.changed && Array.isArray(value.piiFileSources)) context.contentSources = redactedContent.sources;
+    } else {
+      nextValue = redactedChild(child);
+    }
+    Object.defineProperty(next, redactedKey, { value: nextValue, enumerable: true, writable: true, configurable: true });
+    if (redactedKey !== key || nextValue !== child) changed = true;
   }
   return { value: changed ? next : value, changed };
 }
@@ -389,26 +722,34 @@ function redactSensitiveContent(messages, rules, approved = new WeakMap(), silen
   return messages.map(message => {
     const approvedRules = approved.get(message) || new Set();
     const active = compiledRules.filter(({ rule }) => !approvedRules.has(rule.id));
-    if (!active.length) return message;
+    const redactDepthLimit = !onlyFileRules && compiledRules.length > 0 && !approvedRules.has("__pii_scan_depth_limit");
+    if (!active.length && !redactDepthLimit) return message;
     const globalRules = active.filter(({ rule }) => rule.targets.includes(ALL_VAULT_CONTENT));
     const targetedRules = active.filter(({ rule }) => !rule.targets.includes(ALL_VAULT_CONTENT));
     if (typeof message === "string") {
-      return redactTextValue(message, { activeRules: globalRules, silenced, onlyFileRules }).text;
+      return redactTextValue(message, { activeRules: globalRules, silenced, onlyFileRules, redactDepthLimit }).text;
     }
     if (!message || typeof message !== "object") return message;
     const redactedPaths = new Set(message.piiRedactedPaths || []);
-    const context = activeRules => ({ activeRules, silenced, onlyFileRules, redactedPaths });
+    let fileSources = Array.isArray(message.piiFileSources) ? message.piiFileSources : null;
+    const context = (activeRules, includeDepthLimit = false) => ({
+      activeRules, silenced, onlyFileRules, redactedPaths, redactDepthLimit: includeDepthLimit, contentSources: fileSources
+    });
     const rulesFor = toolName => targetedRules.filter(({ rule }) => rule.targets.includes(toolName));
     let current = message;
-    if (globalRules.length) {
-      current = redactValue(current, context(globalRules), current).value;
+    if (globalRules.length || redactDepthLimit) {
+      const ctx = context(globalRules, redactDepthLimit);
+      current = redactValue(current, ctx, current).value;
+      if (ctx.contentSources) fileSources = ctx.contentSources;
     }
     if (targetedRules.length) {
       const toolRules = typeof message.piiToolName === "string" ? rulesFor(message.piiToolName) : [];
       if (toolRules.length && typeof current.content === "string") {
-        const redacted = redactTextValue(current.content, context(toolRules),
-          Array.isArray(message.piiFileSources) ? message.piiFileSources : []);
-        if (redacted.changed) current = { ...current, content: redacted.text };
+        const redacted = redactTextValue(current.content, context(toolRules), fileSources || []);
+        if (redacted.changed) {
+          current = { ...current, content: redacted.text };
+          if (fileSources) fileSources = redacted.sources;
+        }
       }
       if (Array.isArray(current.tool_calls)) {
         const nextCalls = current.tool_calls.map(call => {
@@ -427,8 +768,8 @@ function redactSensitiveContent(messages, rules, approved = new WeakMap(), silen
     if (typeof message.piiToolName === "string") {
       Object.defineProperty(current, "piiToolName", { value: message.piiToolName });
     }
-    if (Array.isArray(message.piiFileSources)) {
-      annotateFileSources(current, message.piiFileSources);
+    if (Array.isArray(fileSources)) {
+      annotateFileSources(current, fileSources);
     }
     if (redactedPaths.size) {
       Object.defineProperty(current, "piiRedactedPaths", { value: redactedPaths });

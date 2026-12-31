@@ -111,6 +111,43 @@ test("full text search sends files too large for RE2 to the configured fallbacks
     { largeFileFallbacks: ["javascript", "embeddings"], indexedChunks: async () => { throw new Error("not used"); } });
   assert.deepEqual(paths(first), ["big.md", "small.md"]);
   assert.deepEqual(reads, ["big.md", "small.md"]);
+
+  // Non-ASCII and long queries follow the same size limit and fallback chain.
+  const unicodeNotes = { "big.md": "x".repeat(200) + " café here", "small.md": "café" };
+  const unicodeReads = [];
+  const unicodeVault = {
+    getMarkdownFiles: () => Object.keys(unicodeNotes).map(path => ({ path, stat: { size: unicodeNotes[path].length } })),
+    cachedRead: async file => { unicodeReads.push(file.path); return unicodeNotes[file.path]; }
+  };
+  assert.deepEqual(paths(await searchNotes(unicodeVault, "café", 50, false,
+    { maxRe2FileBytes: 100, largeFileFallbacks: [] })), ["small.md"]);
+  assert.deepEqual(unicodeReads, ["small.md"]);
+  unicodeReads.length = 0;
+  const unicodeIndexed = await searchNotes(unicodeVault, "café", 50, false, {
+    maxRe2FileBytes: 100,
+    indexedChunks: async file => file.path === "big.md" ? [{ id: "big.md:0", text: "chunk café match" }] : null
+  });
+  assert.deepEqual(paths(unicodeIndexed), ["big.md", "small.md"]);
+  assert.deepEqual(unicodeReads, ["small.md"]);
+  assert.deepEqual(paths(await searchNotes(unicodeVault, "café", 50, false,
+    { maxRe2FileBytes: 100, largeFileFallbacks: ["javascript"] })), ["big.md", "small.md"]);
+
+  const noStatVault = {
+    getMarkdownFiles: () => Object.keys(unicodeNotes).map(path => ({ path })),
+    cachedRead: async file => unicodeNotes[file.path]
+  };
+  assert.deepEqual(paths(await searchNotes(noStatVault, "café", 50, false,
+    { maxRe2FileBytes: 100, largeFileFallbacks: [] })), ["small.md"]);
+
+  const longQuery = "a".repeat(1025);
+  const longReads = [];
+  const longVault = {
+    getMarkdownFiles: () => [{ path: "big.md", stat: { size: 5000 } }, { path: "small.md", stat: { size: 1200 } }],
+    cachedRead: async file => { longReads.push(file.path); return longQuery; }
+  };
+  assert.deepEqual(paths(await searchNotes(longVault, longQuery, 50, false,
+    { maxRe2FileBytes: 2000, largeFileFallbacks: [] })), ["small.md"]);
+  assert.deepEqual(longReads, ["small.md"]);
 });
 
 test("saveSkill and deleteSkill validate names, prevent unintended overwrites, and support vault and plugin skills", async () => {
@@ -177,8 +214,58 @@ test("saveSkill and deleteSkill validate names, prevent unintended overwrites, a
   assert.equal(pluginSkill.id, "plugin:.obsidian/plugins/llms/skills/Private Helper.md");
   assert.equal(pluginFiles.has(".obsidian/plugins/llms/skills/Private Helper.md"), true);
 
+  const renamedPlugin = await saveSkill(vault, ".obsidian/plugins/llms/skills", {
+    name: "Private Guide",
+    description: "Renamed plugin skill",
+    context: "none",
+    instructions: "Be concise.",
+    source: "plugin",
+    existingId: pluginSkill.id
+  });
+  assert.equal(renamedPlugin.id, "plugin:.obsidian/plugins/llms/skills/Private Guide.md");
+  assert.equal(pluginFiles.has(pluginSkill.path), false);
+
   await deleteSkill(vault, renamed);
-  await deleteSkill(vault, pluginSkill);
+  await deleteSkill(vault, renamedPlugin);
   assert.equal(vaultFiles.size, 0);
   assert.equal(pluginFiles.size, 0);
+
+  vaultFiles.set("notes/keep.md", { path: "notes/keep.md", content: "keep" });
+  vaultFiles.set("LLM Skills2/keep.md", { path: "LLM Skills2/keep.md", content: "keep" });
+  pluginFiles.set(".obsidian/plugins/llms/data.json", "{}");
+  pluginFiles.set(".obsidian/plugins/other/skills/keep.md", "keep");
+  pluginFiles.set(".obsidian/plugins/llms/skills/keep.md", "keep");
+
+  for (const path of [
+    "notes/keep.md", "LLM Skills2/keep.md", "LLM Skills/../notes/keep.md",
+    "/LLM Skills/a.md", "LLM Skills/a.md/", "LLM Skills\\a.md", "LLM Skills/a\0.md",
+    "LLM Skills/notes.txt", "LLM Skills/.md"
+  ]) {
+    await assert.rejects(() => deleteSkill(vault, { custom: true, source: "vault", path }), /Invalid skill path/, path);
+    await assert.rejects(() => saveSkill(vault, ".obsidian/plugins/llms/skills", {
+      name: "Blocked Vault", instructions: "No", source: "vault", existingId: `vault:${path}`
+    }), /Invalid skill path/, path);
+  }
+  for (const path of [
+    ".obsidian/plugins/llms/data.json", ".obsidian/plugins/llms/skills/../data.json",
+    "my-skills/keep.md", "/skills/a.md", "skills/a.md/", "skills\\a.md",
+    "skills/a\0.md", "skills/notes.txt", "skills/.md"
+  ]) {
+    await assert.rejects(() => deleteSkill(vault, { custom: true, source: "plugin", path }), /Invalid skill path/, path);
+  }
+  const otherPluginSkill = { custom: true, source: "plugin", path: ".obsidian/plugins/other/skills/keep.md" };
+  await assert.rejects(() => deleteSkill(vault, otherPluginSkill, ".obsidian/plugins/llms/skills"), /Invalid skill path/);
+  await assert.rejects(() => saveSkill(vault, ".obsidian/plugins/llms/skills", {
+    name: "Blocked Plugin", instructions: "No", source: "plugin", existingId: `plugin:${otherPluginSkill.path}`
+  }), /Invalid skill path/);
+  assert.equal(vaultFiles.has("LLM Skills/Blocked Vault.md"), false);
+  assert.equal(pluginFiles.has(".obsidian/plugins/llms/skills/Blocked Plugin.md"), false);
+  assert.equal(vaultFiles.has("notes/keep.md"), true);
+  assert.equal(vaultFiles.has("LLM Skills2/keep.md"), true);
+  assert.equal(pluginFiles.has(".obsidian/plugins/llms/data.json"), true);
+  assert.equal(pluginFiles.has(".obsidian/plugins/other/skills/keep.md"), true);
+
+  await deleteSkill(vault, { custom: true, source: "plugin", path: ".obsidian/plugins/llms/skills/keep.md" },
+    ".obsidian/plugins/llms/skills");
+  assert.equal(pluginFiles.has(".obsidian/plugins/llms/skills/keep.md"), false);
 });

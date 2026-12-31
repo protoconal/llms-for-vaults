@@ -262,21 +262,63 @@ class VaultEncryption {
     this.unreadable.clear();
   }
 
+  // Captures encryption state so multi-step changes (password rotation, key file write, save) can roll back cleanly.
+  snapshot() {
+    const settings = this.getSettings();
+    const hasVaultEncryption = Object.hasOwn(settings, "vaultEncryption");
+    return {
+      hasVaultEncryption,
+      vaultEncryption: settings.vaultEncryption ? { ...settings.vaultEncryption } : settings.vaultEncryption,
+      key: this.key,
+      unlockedBy: this.unlockedBy,
+      sealedCache: new Map([...this.sealedCache.entries()].map(([context, entry]) => [context, { ...entry }])),
+      unreadable: new Set(this.unreadable),
+      sealedFields: vaultFields(settings).map(({ holder, sealedField }) => ({ holder, sealedField, value: holder[sealedField] })),
+      rememberedKey: this.rememberedKey()
+    };
+  }
+
+  restore(snapshot) {
+    const settings = this.getSettings();
+    if (snapshot.hasVaultEncryption) {
+      settings.vaultEncryption = snapshot.vaultEncryption ? { ...snapshot.vaultEncryption } : snapshot.vaultEncryption;
+    } else {
+      delete settings.vaultEncryption;
+    }
+    this.key = snapshot.key;
+    this.unlockedBy = snapshot.unlockedBy;
+    this.sealedCache = new Map([...snapshot.sealedCache.entries()].map(([context, entry]) => [context, { ...entry }]));
+    this.unreadable = new Set(snapshot.unreadable);
+    for (const { holder, sealedField, value } of snapshot.sealedFields) {
+      if (value === undefined) delete holder[sealedField];
+      else holder[sealedField] = value;
+    }
+    if (secureStorageAvailable(this.app) && this.rememberedKey() !== snapshot.rememberedKey) {
+      try { this.app.secretStorage.setSecret(REMEMBERED_KEY_ID, snapshot.rememberedKey); }
+      catch { /* Best-effort rollback when secret storage is unavailable. */ }
+    }
+  }
+
   // Re-encrypts everything under a new password while keeping the vault's unique ID. The old remembered key is
   // replaced if one was remembered.
   async changePassword(password) {
     if (!this.key) throw new Error(t("settings.encryption.error.unlockFirst"));
     if (!password) throw new Error(t("settings.encryption.error.enterPassword"));
-    const remembered = this.isRemembered();
-    const previous = this.getSettings().vaultEncryption;
-    const vaultId = previous?.vaultId || generateVaultId();
+    const previous = this.snapshot();
+    const remembered = Boolean(previous.rememberedKey);
+    const vaultId = previous.vaultEncryption?.vaultId || generateVaultId();
     const salt = randomBytes(16);
     const key = await deriveKey(password, salt, this.iterations, vaultId);
     this.getSettings().vaultEncryption = { version: VERSION, kdf: "PBKDF2-SHA256", iterations: this.iterations,
       vaultId, salt: toBase64(salt), check: await seal(key, CHECK_TEXT, CHECK_CONTEXT) };
     this.key = key;
     this.sealedCache.clear();
-    if (remembered) await this.remember(true);
+    try {
+      if (remembered) await this.remember(true);
+    } catch (error) {
+      this.restore(previous);
+      throw error;
+    }
   }
 
   // Turns encryption off: vault keys are saved as plaintext again by the next save.
@@ -405,8 +447,27 @@ class VaultEncryption {
       const fs = require("node:fs");
       const path = require("node:path");
       const file = expandHome(location.path);
-      await fs.promises.mkdir(path.dirname(file), { recursive: true });
-      await fs.promises.writeFile(file, content, { encoding: "utf8", mode: 0o600 });
+      const dir = path.dirname(file);
+      await fs.promises.mkdir(dir, { recursive: true });
+      const temp = path.join(dir, `.${path.basename(file)}.${generateVaultId()}.tmp`);
+      let handle;
+      let tempCreated = false;
+      try {
+        handle = await fs.promises.open(temp, "wx", 0o600);
+        tempCreated = true;
+        await handle.writeFile(content, { encoding: "utf8" });
+        try { await handle.chmod(0o600); }
+        catch (error) {
+          if (process.platform !== "win32" && error?.code !== "ENOTSUP" && error?.code !== "ENOSYS") throw error;
+        }
+        await handle.close();
+        handle = null;
+        await fs.promises.rename(temp, file);
+      } catch (error) {
+        if (handle) await handle.close().catch(() => {});
+        if (tempCreated) await fs.promises.unlink(temp).catch(() => {});
+        throw error;
+      }
     }
     return content.trim();
   }

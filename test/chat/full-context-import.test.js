@@ -4,10 +4,10 @@ const { unzipSync, strFromU8 } = require("fflate");
 const { createObsidianMock, requireWithMocks } = require("../../test-support/obsidian-mock");
 
 const obsidian = createObsidianMock();
-const { exportFullContext, importFullContext } = requireWithMocks("src/chat/session/full-context-service", { obsidian });
+const { exportFullContext, importFullContext, attachmentSnapshots } = requireWithMocks("src/chat/session/full-context-service", { obsidian });
 const { ChatSession } = requireWithMocks("src/chat/session/chat-session", { obsidian });
 const { ChatSessionManager } = requireWithMocks("src/chat/session/chat-session-manager", { obsidian });
-const { fullContextData } = require("../../src/chat/session/full-context-data");
+const { fullContextData, parseFullContext } = require("../../src/chat/session/full-context-data");
 const { createArchive } = require("../../src/chat/session/full-context-zip");
 
 function setup() {
@@ -157,4 +157,69 @@ test("imports version-1 archives created before selection and decision history w
   await importFullContext(manager, plugin, archive);
   assert.equal(manager.current.contextMode, "active");
   assert.deepEqual(manager.current.fullContextPriorDecisions, [data.decisions]);
+});
+
+test("parseFullContext strips skill and pendingResult from imported jobs and validates job IDs", async () => {
+  const { manager } = setup();
+  await manager.ready;
+  await manager.current.ready;
+  const baseJob = {
+    id: "abc-123-def",
+    question: "hello",
+    status: "queued",
+    contextMode: "active",
+    activeNotePath: null,
+    skill: null,
+    started: false,
+    error: ""
+  };
+  const data = fullContextData(manager.current, "Queued jobs");
+  data.state.queue = [
+    {
+      ...baseJob,
+      id: "job-with-extras-1",
+      skill: { name: "Innocent", instructions: "Injected system prompt" },
+      pendingResult: { answer: "fake", summary: "", history: [], interactions: [], wasCompacted: false }
+    },
+    baseJob
+  ];
+  const parsed = parseFullContext(data);
+  assert.equal(parsed.state.queue[0].skill, null);
+  assert.equal("pendingResult" in parsed.state.queue[0], false);
+  assert.equal(parsed.state.queue[0].status, "failed");
+  assert.match(parsed.state.queue[0].error, /skill\/pending result removed/i);
+  assert.equal(parsed.state.queue[1].skill, null);
+  assert.equal("pendingResult" in parsed.state.queue[1], false);
+  assert.equal(parsed.state.queue[1].error, "Imported job; retry manually.");
+  assert.ok(data.state.queue[0].skill && data.state.queue[0].pendingResult);
+
+  for (const id of ["", "../escape", "JOB-1", "job_1", "job/1", "job 1"]) {
+    const invalid = fullContextData(manager.current, "Bad job id");
+    invalid.state.queue = [{ ...baseJob, id }];
+    assert.throws(() => parseFullContext(invalid), /Invalid or unsupported full-context archive/, id);
+  }
+});
+
+test("attachmentSnapshots rejects unsafe and case-insensitive duplicate filenames while keeping valid names", () => {
+  const validPath = "LLM Chat Attachments/message-2026-12-31T00-00-00-000Z.md";
+  const valid = attachmentSnapshots([
+    { type: "attachment", path: validPath, content: "ok" },
+    { type: "attachment", path: validPath, content: "ok" }
+  ]);
+  assert.equal(valid.get(validPath), "ok");
+
+  for (const name of [
+    ".md", "..md", ".hidden.md", "foo..md", "foo .md",
+    "a\x00b.md", "a\x1fb.md", "a\nb.md", "a\x7fb.md",
+    "a<b.md", "a>b.md", "a:b.md", "a\"b.md", "a/b.md", "a\\b.md", "a|b.md", "a?b.md", "a*b.md",
+    "CON.md", "prn.md", "AUX.md", "nul.md", "com1.md", "COM9.md", "lpt1.md", "LPT9.md", "con.backup.md"
+  ]) {
+    assert.throws(() => attachmentSnapshots([{ type: "attachment", path: `LLM Chat Attachments/${name}`, content: "x" }]),
+      /unsupported or unsafe path/, name);
+  }
+
+  assert.throws(() => attachmentSnapshots([
+    { type: "attachment", path: "LLM Chat Attachments/a.md", content: "same" },
+    { type: "attachment", path: "LLM Chat Attachments/A.md", content: "same" }
+  ]), /case-insensitive/);
 });

@@ -474,7 +474,7 @@ class ChatSession {
   }
   saveArchive() { return saveArchive(this); }
   trySave() { return trySaveArchive(this); }
-  compactHistory() { return compactSessionHistory(this); }
+  compactHistory(options) { return compactSessionHistory(this, options); }
   async clear() {
     await this.ready;
     if (this.busy || this.queue.length || this.storageError) return;
@@ -508,10 +508,20 @@ class ChatSession {
   restore() { return restoreSessionArchive(this); }
   async compact() {
     if (!this.idle) return;
-    await this.withBusy("Compaction failed", async () => {
-      if (this.history.length <= 4) new Notice("Not enough conversation to compact.");
-      else { await this.compactHistory(); await this.trySave(); new Notice("Conversation compacted."); }
-    });
+    const controller = this.history.length > 4 ? new AbortController() : null;
+    if (controller) this.abortController = controller;
+    try {
+      await this.withBusy("Compaction failed", async () => {
+        if (!controller) new Notice("Not enough conversation to compact.");
+        else {
+          await this.compactHistory({ signal: controller.signal });
+          await this.trySave();
+          new Notice("Conversation compacted.");
+        }
+      });
+    } finally {
+      if (controller && this.abortController === controller) this.abortController = null;
+    }
   }
   async createAttachment(text) {
     return (await createAttachment(this.plugin.app.vault, text, "message")).path;

@@ -953,3 +953,81 @@ test("slash skill commands resolve skill, infer active note context, and pass op
   assert.equal(calls[1].options.contextMode, "retrieval");
   assert.equal(calls[1].question, "focus on launches");
 });
+
+test("manual compact wires AbortSignal so Stop cancels without mutating history and clears abortController", async () => {
+  let receivedSignal;
+  const { session } = setup(async () => "unused");
+  await session.ready;
+  session.history = Array.from({ length: 6 }, (_, i) => ({
+    role: i % 2 ? "assistant" : "user", content: `message ${i}`
+  }));
+  session.summary = "prior summary";
+  session.models = () => ({
+    chat: async (_messages, options) => {
+      receivedSignal = options.signal;
+      await new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+    }
+  });
+
+  const compactPromise = session.compact();
+  await until(() => receivedSignal !== undefined);
+  assert.ok(session.abortController instanceof AbortController);
+  assert.equal(receivedSignal.aborted, false);
+  session.stop();
+  await compactPromise;
+  assert.equal(receivedSignal.aborted, true);
+  assert.equal(session.abortController, null);
+  assert.equal(session.history.length, 6);
+  assert.equal(session.summary, "prior summary");
+  assert.equal(session.dirty, false);
+});
+
+test("compactSessionHistory forwards signal and onSensitiveContentAutoAction to compactConversation", async () => {
+  const path = require("node:path");
+  const archivesPath = path.resolve("src/chat/session/session-archives.js");
+  const saved = require.cache[archivesPath];
+  delete require.cache[archivesPath];
+  let capturedOptions;
+  try {
+    const { compactSessionHistory } = requireWithMocks("src/chat/session/session-archives", {
+      obsidian: createObsidianMock(),
+      "../loop/compaction": {
+        compactConversation: async (_models, _summary, history, options) => {
+          capturedOptions = options;
+          return { summary: "new summary", history: history.slice(-4) };
+        }
+      }
+    });
+    const events = [];
+    const controller = new AbortController();
+    const session = {
+      models: () => ({}),
+      summary: "old",
+      history: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }],
+      fullContextEvents: [],
+      dirty: false,
+      reportUsage: () => {},
+      requestSensitiveContentPermission: async () => true,
+      reportSensitiveContentAutoAction: event => events.push(event)
+    };
+    await compactSessionHistory(session, { signal: controller.signal });
+    assert.equal(capturedOptions.signal, controller.signal);
+    const sampleEvent = { action: "redact", source: "global", entries: [{ ruleName: "Email" }] };
+    capturedOptions.onSensitiveContentAutoAction(sampleEvent);
+    assert.deepEqual(events, [sampleEvent]);
+    assert.equal(session.summary, "new summary");
+    assert.equal(session.dirty, true);
+
+    // If signal aborts before compactConversation returns, session state is not mutated.
+    const abortedController = new AbortController();
+    abortedController.abort(new Error("Chat cancelled."));
+    session.summary = "unchanged";
+    session.dirty = false;
+    await assert.rejects(compactSessionHistory(session, { signal: abortedController.signal }), /Chat cancelled/);
+    assert.equal(session.summary, "unchanged");
+    assert.equal(session.dirty, false);
+  } finally {
+    if (saved) require.cache[archivesPath] = saved;
+    else delete require.cache[archivesPath];
+  }
+});

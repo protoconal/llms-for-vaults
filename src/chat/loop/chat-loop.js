@@ -1,4 +1,4 @@
-const { annotateFileSources } = require("../../policy/pii-scan");
+const { annotateFileSources, findSensitiveContent } = require("../../policy/pii-scan");
 const { DEFAULT_PII_RULES, validatePiiRules } = require("../../policy/pii-rules");
 const { checkToolCallPolicy } = require("../../policy/tool-policy");
 const { endpoint, jsonRequest, streamChatRequest, isOpenRouter, isAbortError, abortError, requestOptionsFor } = require("../../models/http");
@@ -63,15 +63,22 @@ function createAuditCopies() {
   return { copyOf, share: (source, copy) => { if (source && typeof source === "object") copies.set(source, copy); } };
 }
 
-function disclosedPaths(conversation) {
+function disclosedPaths(conversation, piiRules = []) {
   const unredacted = new Set();
   const redacted = new Set();
   for (const msg of conversation) {
     if (!Array.isArray(msg?.piiFileSources)) continue;
     const msgRedacted = msg.piiRedactedPaths instanceof Set ? msg.piiRedactedPaths : null;
+    let remainingUnredacted = null;
+    if (msgRedacted?.size && piiRules.length) {
+      remainingUnredacted = new Set();
+      for (const finding of findSensitiveContent([msg], piiRules)) {
+        for (const path of finding.paths || []) remainingUnredacted.add(path);
+      }
+    }
     for (const source of msg.piiFileSources) {
       if (!source?.path) continue;
-      if (msgRedacted?.has(source.path)) redacted.add(source.path);
+      if (msgRedacted?.has(source.path) && !remainingUnredacted?.has(source.path)) redacted.add(source.path);
       else unredacted.add(source.path);
     }
   }
@@ -283,7 +290,7 @@ async function runChat(settings, limitsTracker, messages, options = {}) {
     if (typeof onRequestSent === "function") {
       let providerOrigin = requestUrl;
       try { providerOrigin = new URL(requestUrl).origin; } catch (_) { /* keep raw URL if relative */ }
-      const disclosed = disclosedPaths(conversation);
+      const disclosed = disclosedPaths(conversation, piiRules);
       await onRequestSent({
         url: requestUrl,
         providerOrigin,

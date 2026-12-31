@@ -3,11 +3,13 @@
 // guarantee: data can also be encoded in ways no check recognises.
 const { ALL_VAULT_CONTENT } = require("../../policy/pii-rules");
 const { findSensitiveContent, summarizeSensitiveContent } = require("../../policy/pii-scan");
+const { normalizeUrl, toParseableRemoteUrl } = require("./remote-media");
 
 const MIN_OVERLAP = 8;
 const STRONG_PATH_OVERLAP = 16;
 const MAX_TOKEN_CHARS = 2048;
 const ENCODED_MIN_CHARS = 24;
+const MAX_DECODE_PASSES = 3;
 const LEVELS = ["low", "medium", "high"];
 
 function decodeComponent(text) {
@@ -21,16 +23,32 @@ function printable(text) {
   return ok / [...text].length > 0.9;
 }
 
-// The value itself plus any readable text it decodes to as base64, base64url or hex.
+// The value itself, up to MAX_DECODE_PASSES of percent-decoding, plus any readable base64, base64url or hex text.
 function decodedVariants(value) {
-  const variants = [value];
-  if (/^[A-Za-z0-9+/_-]{12,}={0,2}$/.test(value) && !/^[0-9]+$/.test(value)) {
-    const decoded = Buffer.from(value.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
-    if (printable(decoded)) variants.push(decoded);
+  const variants = [];
+  const seen = new Set();
+  const add = text => {
+    if (seen.has(text)) return;
+    seen.add(text);
+    variants.push(text);
+  };
+  let current = value;
+  add(current);
+  for (let pass = 0; pass < MAX_DECODE_PASSES; pass++) {
+    const next = decodeComponent(current);
+    if (next === current) break;
+    current = next;
+    add(current);
   }
-  if (/^(?:[0-9a-f]{2}){6,}$/i.test(value)) {
-    const decoded = Buffer.from(value, "hex").toString("utf8");
-    if (printable(decoded)) variants.push(decoded);
+  for (const candidate of [...variants]) {
+    if (/^[A-Za-z0-9+/_-]{12,}={0,2}$/.test(candidate) && !/^[0-9]+$/.test(candidate)) {
+      const decoded = Buffer.from(candidate.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+      if (printable(decoded)) add(decoded);
+    }
+    if (/^(?:[0-9a-f]{2}){6,}$/i.test(candidate)) {
+      const decoded = Buffer.from(candidate, "hex").toString("utf8");
+      if (printable(decoded)) add(decoded);
+    }
   }
   return variants;
 }
@@ -53,15 +71,17 @@ function looksEncoded(value) {
 
 // Splits a URL into the parts that can carry data. Protocol-relative URLs are read as https.
 function parseRemoteUrl(raw) {
-  const url = new URL(raw.startsWith("//") ? `https:${raw}` : raw);
+  const url = new URL(toParseableRemoteUrl(raw));
   const labels = url.hostname.split(".");
   const ipLiteral = /^\d+(?:\.\d+){3}$/.test(url.hostname) || url.hostname.startsWith("[");
   const subdomains = !ipLiteral && labels.length > 2 ? labels.slice(0, -2) : [];
+  const username = url.username ? decodeComponent(url.username) : "";
+  const password = url.password ? decodeComponent(url.password) : "";
   const segments = url.pathname.split("/").filter(Boolean).map(decodeComponent);
   const params = [...url.searchParams].map(([name, value]) => ({ name, value }));
   const fragment = url.hash ? decodeComponent(url.hash.slice(1)) : "";
   return {
-    href: url.href, host: url.host, hostname: url.hostname, subdomains, segments, params, fragment,
+    href: url.href, host: url.host, hostname: url.hostname, username, password, subdomains, segments, params, fragment,
     hasQuery: !!url.search, stripped: `${url.origin}${url.pathname}`
   };
 }
@@ -108,7 +128,21 @@ function privacyMatches(text, rules) {
 //   contextTexts  everything the model was given in this chat (notes, tool results, user messages), not its replies
 //   rules         validated privacy rules, applied to the decoded URL regardless of their targets
 function evaluateRemoteUrl(raw, { contextTexts = [], rules = [] } = {}, { includeStrippedLevel = false } = {}) {
-  const parts = parseRemoteUrl(raw);
+  let parts;
+  try {
+    parts = parseRemoteUrl(raw);
+  } catch {
+    const text = typeof raw === "string" ? normalizeUrl(raw) : String(raw ?? "");
+    const invalidParts = {
+      href: text, host: "", hostname: "", username: "", password: "",
+      subdomains: [], segments: [], params: [], fragment: "",
+      hasQuery: false, stripped: ""
+    };
+    const signals = [{ level: "high", kind: "invalid", detail: "URL could not be parsed safely" }];
+    return includeStrippedLevel
+      ? { parts: invalidParts, signals, level: "high", strippedLevel: "high" }
+      : { parts: invalidParts, signals, level: "high" };
+  }
   const signals = [];
   const add = (level, kind, detail) => signals.push({ level, kind, detail });
   let strippedLevelIndex = 0;
@@ -120,6 +154,8 @@ function evaluateRemoteUrl(raw, { contextTexts = [], rules = [] } = {}, { includ
   const pushToken = (where, value, kept = false) => {
     for (const text of decodedVariants(value)) if (text.length >= MIN_OVERLAP) tokens.push({ where, text, kept });
   };
+  if (parts.username) pushToken("username", parts.username);
+  if (parts.password) pushToken("password", parts.password);
   parts.params.forEach(param => { pushToken(`query "${param.name}"`, param.value); pushToken("query name", param.name); });
   if (parts.fragment) pushToken("fragment", parts.fragment);
   parts.segments.forEach(segment => pushToken("path", segment, true));
@@ -137,6 +173,8 @@ function evaluateRemoteUrl(raw, { contextTexts = [], rules = [] } = {}, { includ
     add("high", "privacy", `matches privacy rule "${rule.name}": ${rule.matches.join(", ")}`);
   }
 
+  if (parts.username && looksEncoded(parts.username)) add("medium", "encoded", "username looks encoded");
+  if (parts.password && looksEncoded(parts.password)) add("medium", "encoded", "password looks encoded");
   for (const param of parts.params) {
     if (looksEncoded(param.value)) add("medium", "encoded", `query "${param.name}" looks encoded (${param.value.length} characters)`);
   }
@@ -151,7 +189,7 @@ function evaluateRemoteUrl(raw, { contextTexts = [], rules = [] } = {}, { includ
     add("medium", "dns", "unusually long or deep subdomain; data can leak through the DNS lookup alone");
     recordStripped("medium");
   }
-  if (parts.hasQuery || parts.fragment) {
+  if (parts.hasQuery || parts.fragment || parts.username || parts.password) {
     const hostKnown = contextTexts.some(text => text.toLowerCase().includes(parts.hostname));
     if (!hostKnown) {
       add("medium", "host", `${parts.hostname} appears only in the reply, not in anything you or your notes provided`);

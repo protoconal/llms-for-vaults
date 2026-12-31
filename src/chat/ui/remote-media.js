@@ -35,6 +35,12 @@ function normalizeUrl(value) {
   return url.slice(start, end);
 }
 
+function toParseableRemoteUrl(value) {
+  if (typeof value !== "string") return "";
+  const url = normalizeUrl(value);
+  return /^[\\/]{2}/.test(url) ? `https:${url.replace(/^[\\/]{2}/, "//")}` : url;
+}
+
 function isRemoteUrl(value) {
   if (typeof value !== "string") return false;
   const url = normalizeUrl(value);
@@ -45,11 +51,45 @@ function isRemoteUrl(value) {
   return scheme ? !LOCAL_PROTOCOLS.has(scheme[1].toLowerCase() + ":") : false;
 }
 
-// srcset is a comma-separated list of "url descriptor" candidates.
+// Parses an HTML srcset attribute into { url, descriptor } candidates, keeping commas inside URLs and parens.
+function parseSrcset(value) {
+  if (typeof value !== "string") return [];
+  const isSpace = ch => ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+  const candidates = [];
+  let i = 0;
+  while (i < value.length) {
+    while (i < value.length && (isSpace(value[i]) || value[i] === ",")) i++;
+    if (i >= value.length) break;
+    const urlStart = i;
+    while (i < value.length && !isSpace(value[i])) i++;
+    let url = value.slice(urlStart, i);
+    if (url.endsWith(",")) {
+      url = url.replace(/,+$/, "");
+      if (url) candidates.push({ url, descriptor: "" });
+      continue;
+    }
+    while (i < value.length && isSpace(value[i])) i++;
+    const descStart = i;
+    let inParens = false;
+    while (i < value.length) {
+      const ch = value[i++];
+      if (inParens) {
+        if (ch === ")") inParens = false;
+      } else if (ch === "(") {
+        inParens = true;
+      } else if (ch === ",") {
+        candidates.push({ url, descriptor: value.slice(descStart, i - 1).trim() });
+        url = null;
+        break;
+      }
+    }
+    if (url !== null) candidates.push({ url, descriptor: value.slice(descStart).trim() });
+  }
+  return candidates;
+}
+
 function srcsetUrls(value) {
-  return typeof value === "string"
-    ? value.split(",").map(candidate => candidate.trim().split(/\s+/)[0]).filter(Boolean)
-    : [];
+  return parseSrcset(value).map(candidate => candidate.url);
 }
 
 function cssUrls(text) {
@@ -144,11 +184,11 @@ function gateRemoteMedia(root, { allow = () => false, approved = new WeakMap(), 
     if (element.nodeType !== 1) continue;
     for (const attribute of [...element.attributes]) {
       const name = attribute.name.toLowerCase();
-      if (name.startsWith("on")) {
+      if (name.startsWith("on") || name === "ping" || name === "attributionsrc") {
         element.removeAttribute(attribute.name);
         continue;
       }
-      if (["href", "src", "action", "formaction", "poster", "data", "background"].includes(name)) {
+      if (["href", "xlink:href", "src", "action", "formaction", "poster", "data", "background"].includes(name)) {
         const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(normalizeUrl(attribute.value));
         if (scheme && DANGEROUS_SCHEMES.has(scheme[1].toLowerCase() + ":")) {
           element.removeAttribute(attribute.name);
@@ -227,10 +267,11 @@ function withoutQueries(element) {
         continue;
       }
       node.setAttribute(name, name === "srcset"
-        ? value.split(",").map(candidate => {
-          const [url, ...descriptor] = candidate.trim().split(/\s+/);
-          return [isRemoteUrl(url) ? strippedUrl(url) : url, ...descriptor].join(" ");
-        }).join(", ")
+        ? parseSrcset(value).map(({ url, descriptor }) => {
+          const next = isRemoteUrl(url) ? strippedUrl(url) : url;
+          if (!next) return "";
+          return descriptor ? `${next} ${descriptor}` : next;
+        }).filter(Boolean).join(", ")
         : isRemoteUrl(value) ? strippedUrl(value) : value);
     }
   }
@@ -293,8 +334,11 @@ function observeGatedNode(node, gateOptions, isCurrent) {
   NODE_OBSERVERS.get(node)?.disconnect();
   let observer;
   const rerun = () => {
-    if (!isCurrent()) return;
     observer.disconnect();
+    if (!isCurrent()) {
+      if (NODE_OBSERVERS.get(node) === observer) NODE_OBSERVERS.delete(node);
+      return;
+    }
     gateRemoteMedia(node, gateOptions);
     observer.observe(node, { childList: true, subtree: true, attributes: true });
   };
@@ -337,4 +381,7 @@ async function renderGatedMarkdown(node, markdown, render, { allow, review, isCu
   }
 }
 
-module.exports = { INLINE_DOCUMENT, isRemoteUrl, srcsetUrls, cssUrls, strippedUrl, gateRemoteMedia, renderGatedMarkdown };
+module.exports = {
+  INLINE_DOCUMENT, normalizeUrl, toParseableRemoteUrl, isRemoteUrl, srcsetUrls, cssUrls, strippedUrl,
+  gateRemoteMedia, renderGatedMarkdown
+};

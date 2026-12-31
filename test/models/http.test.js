@@ -4,7 +4,7 @@ const { createObsidianMock, requireWithMocks } = require("../../test-support/obs
 
 let handler;
 const obsidian = createObsidianMock({ requestUrl: options => handler(options) });
-const { jsonRequest, streamChatRequest, requestOptionsFor, isAbortError } = requireWithMocks("src/models/http", { obsidian });
+const { jsonRequest, streamChatRequest, requestOptionsFor, isAbortError, isOpenRouter } = requireWithMocks("src/models/http", { obsidian });
 
 const quiet = t => t.mock.method(console, "error", () => {});
 const never = () => new Promise(() => {});
@@ -150,4 +150,68 @@ test("desktop requests refuse redirects so the key and body never reach the redi
   }
   assert.deepEqual(targetHits, []);
   assert.deepEqual(await desktop.jsonRequest(`${base}/gzip`, "GET", undefined, "sk-secret"), { ok: true });
+});
+
+test("isOpenRouter requires https and an openrouter.ai hostname", () => {
+  assert.equal(isOpenRouter("https://openrouter.ai/api/v1"), true);
+  assert.equal(isOpenRouter("https://api.openrouter.ai/api/v1"), true);
+  assert.equal(isOpenRouter("http://openrouter.ai/api/v1"), false);
+  assert.equal(isOpenRouter("http://api.openrouter.ai/api/v1"), false);
+  assert.equal(isOpenRouter("https://openrouter.ai.attacker.example/api/v1"), false);
+});
+
+test("compressed desktop responses forward response errors and tear down streams when oversized", async t => {
+  quiet(t);
+  const http = require("node:http");
+  const zlib = require("node:zlib");
+  const originalCreateGunzip = zlib.createGunzip.bind(zlib);
+  const gunzips = [];
+  t.mock.method(zlib, "createGunzip", (...args) => {
+    const stream = originalCreateGunzip(...args);
+    gunzips.push(stream);
+    return stream;
+  });
+  delete require.cache[require.resolve("../../src/models/http")];
+  const desktop = requireWithMocks("src/models/http", {
+    obsidian: createObsidianMock({ Platform: { isDesktopApp: true }, requestUrl: () => assert.fail("requestUrl must not be used on desktop") })
+  });
+  const server = http.createServer((request, response) => {
+    request.resume();
+    if (request.url === "/reset") {
+      response.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+      response.flushHeaders();
+      const partial = zlib.gzipSync("{\"ok\":true}").subarray(0, 10);
+      response.write(partial, () => setTimeout(() => response.socket?.destroy(), 10));
+      return;
+    }
+    if (request.url === "/bomb") {
+      response.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+      const gzip = zlib.createGzip();
+      gzip.pipe(response);
+      response.on("close", () => gzip.destroy());
+      const chunk = Buffer.alloc(1024 * 1024);
+      let written = 0;
+      const push = () => {
+        if (response.destroyed || gzip.destroyed) return;
+        if (written >= 70) { gzip.end(); return; }
+        written++;
+        if (gzip.write(chunk)) setImmediate(push);
+        else gzip.once("drain", push);
+      };
+      push();
+    }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  await assert.rejects(desktop.jsonRequest(`${base}/reset`, "GET", undefined, "", { timeout: 2000 }),
+    error => /aborted|reset|unexpected end|Request could not complete/i.test(error.message));
+  assert.equal(gunzips.length, 1);
+  assert.equal(gunzips[0].destroyed, true);
+
+  await assert.rejects(desktop.jsonRequest(`${base}/bomb`, "GET", undefined, "", { timeout: 5000 }),
+    /Response exceeded 67108864 bytes\./);
+  assert.equal(gunzips.length, 2);
+  assert.equal(gunzips[1].destroyed, true);
 });

@@ -76,7 +76,7 @@ class PasswordModal extends Modal {
         try {
           const password = await this.keyFile();
           if (!password) throw new Error(t("settings.encryption.error.keyFileMissing"));
-          await this.finish(password, { saveKeyFile: false, keyFileOnly: false });
+          await this.finish(password, { saveKeyFile: false, keyFileOnly: false, source: "file" });
         } catch (error) { this.showError(error); }
       }));
     }
@@ -88,14 +88,14 @@ class PasswordModal extends Modal {
       try {
         const existing = await this.keyFile?.();
         const password = existing && !existing.startsWith("llms-key-v1:") ? existing : generatePassword();
-        await this.finish(password, { saveKeyFile: true, keyFileOnly: true });
+        await this.finish(password, { saveKeyFile: true, keyFileOnly: true, source: "file" });
       } catch (error) { this.showError(error); }
       return;
     }
     const [password, repeated] = inputs.map(input => input.getValue());
     if (!password) return this.showError(new Error(t("settings.encryption.error.enterPassword")));
     if (this.confirm && password !== repeated) return this.showError(new Error(t("settings.encryption.error.mismatch")));
-    try { await this.finish(password, { saveKeyFile: this.writeToFile, keyFileOnly: false }); }
+    try { await this.finish(password, { saveKeyFile: this.writeToFile, keyFileOnly: false, source: "password" }); }
     catch (error) { this.showError(error); }
   }
   async finish(password, options) {
@@ -148,8 +148,8 @@ function openUnlockModal(plugin, { startup = false, onUnlocked } = {}) {
     description: t("settings.encryption.unlockDesc"),
     submitText: t("settings.encryption.unlock"),
     keyFile: keyFileReader(encryption),
-    onSubmit: async value => {
-      await encryption.unlockWithKeyFile(value, "password");
+    onSubmit: async (value, { source = "password" } = {}) => {
+      await encryption.unlockWithKeyFile(value, source);
       await plugin.vaultKeysUnlocked();
       new Notice(t("settings.encryption.unlockedNotice"));
       onUnlocked?.();
@@ -219,9 +219,15 @@ function encryptionPanel(el, plugin, redisplay) {
       keyFile: keyFileReader(encryption),
       saveKeyFile: saveKeyFileOption(encryption),
       onSubmit: async (password, { saveKeyFile }) => {
-        await encryption.enable(password);
-        if (saveKeyFile) await encryption.writeKeyFile();
-        await plugin.saveSettings();
+        const previous = encryption.snapshot();
+        try {
+          await encryption.enable(password);
+          if (saveKeyFile) await encryption.writeKeyFile();
+          await plugin.saveSettings();
+        } catch (error) {
+          encryption.restore(previous);
+          throw error;
+        }
         new Notice(saveKeyFile ? t("settings.encryption.turnedOnWithKeyFile") : t("settings.encryption.turnedOn"));
         redisplay();
       }
@@ -250,9 +256,15 @@ function encryptionPanel(el, plugin, redisplay) {
         keyFile: keyFileReader(encryption),
         saveKeyFile: saveKeyFileOption(encryption),
         onSubmit: async (password, { saveKeyFile }) => {
-          await encryption.changePassword(password);
-          if (saveKeyFile) await encryption.writeKeyFile();
-          await plugin.saveSettings();
+          const previous = encryption.snapshot();
+          try {
+            await encryption.changePassword(password);
+            if (saveKeyFile) await encryption.writeKeyFile();
+            await plugin.saveSettings();
+          } catch (error) {
+            encryption.restore(previous);
+            throw error;
+          }
           new Notice(saveKeyFile ? t("settings.encryption.passwordChangedWithKeyFile") : t("settings.encryption.passwordChanged"));
           redisplay();
         }

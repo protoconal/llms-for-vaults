@@ -101,7 +101,7 @@ class SkillsView extends PanelView {
           return saved;
         },
         deleteSkill: async skill => {
-          await deleteSkill(this.plugin.app.vault, skill);
+          await deleteSkill(this.plugin.app.vault, skill, pluginDir);
           await this.plugin.refreshSkills();
         },
         useSkillInChat: async skill => {

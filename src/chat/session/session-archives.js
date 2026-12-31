@@ -1,6 +1,7 @@
 const { Notice } = require("obsidian");
 const { ArchivePicker, StaleArchiveError } = require("./archive");
 const { compactConversation } = require("../loop/compaction");
+const { abortError } = require("../../models/http");
 
 async function saveArchive(session) {
   if (!session.messages.length) return;
@@ -16,11 +17,14 @@ async function trySaveArchive(session) {
   }
 }
 
-async function compactSessionHistory(session) {
+async function compactSessionHistory(session, { signal } = {}) {
   const result = await compactConversation(session.models(), session.summary, session.history,
     { onUsage: usage => session.reportUsage(usage, false),
       onSensitiveContent: rules => session.requestSensitiveContentPermission(rules),
-      onContextEvent: event => session.fullContextEvents.push({ ...event, phase: "manual-compaction" }) });
+      onSensitiveContentAutoAction: event => session.reportSensitiveContentAutoAction(event),
+      onContextEvent: event => session.fullContextEvents.push({ ...event, phase: "manual-compaction" }),
+      ...(signal && { signal }) });
+  if (signal?.aborted) throw signal.reason || abortError("Chat cancelled.");
   session.summary = result.summary;
   session.history = result.history;
   session.dirty = true;

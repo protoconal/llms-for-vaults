@@ -17,8 +17,7 @@ const { chromaCandidates, matchingSecrets } = require("./secrets");
 const { credentialControls } = require("./credential-controls");
 const { encryptionPanel } = require("./encryption-panel");
 const { isLoopbackHost } = require("../shared/loopback");
-const { approveDlp } = require("../policy/llm-dlp");
-const { isLocalEmbeddingEndpoint } = require("../retrieval/embedding-privacy");
+const { approveEmbedding } = require("../retrieval/embedding-privacy");
 const { AUTO_RENAME_MODES } = require("../chat/session/chat-naming");
 const { t } = require("../shared/i18n");
 
@@ -151,10 +150,11 @@ class LLMSettings extends PluginSettingTab {
         } else {
           const sampleDoc = (this.plugin.settings.testEmbeddingDocument || "").trim() || DEFAULTS.testEmbeddingDocument;
           const sampleQuery = (this.plugin.settings.testEmbeddingQuery || "").trim() || DEFAULTS.testEmbeddingQuery;
-          if (settings.dlpEnabled === true && !isLocalEmbeddingEndpoint(settings.embeddingUrl)) {
-            await approveDlp(settings, [sampleDoc, sampleQuery], rules =>
-              typeof this.plugin.confirmSensitiveContent === "function"
-                ? this.plugin.confirmSensitiveContent(rules, new URL(settings.embeddingUrl).origin) : false);
+          const approved = await approveEmbedding(settings, [sampleDoc, sampleQuery], "Embedding connection test",
+            ({ destination, rules }) => typeof this.plugin.confirmSensitiveContent === "function"
+              ? this.plugin.confirmSensitiveContent(rules, destination) : false);
+          if (!approved) {
+            throw new Error("Request blocked: sensitive content was found and explicit approval was not given.");
           }
           const [document] = await models.embed([sampleDoc]);
           const [query] = await models.embed([sampleQuery], "query");

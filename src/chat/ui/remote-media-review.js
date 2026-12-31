@@ -2,7 +2,7 @@
 // and the exfiltration signals from remote-media-risk.js before anything is fetched.
 const { Modal, Setting, Notice } = require("obsidian");
 const { analyzeRemoteMedia } = require("./remote-media-risk");
-const { INLINE_DOCUMENT } = require("./remote-media");
+const { INLINE_DOCUMENT, normalizeUrl } = require("./remote-media");
 const { validatePiiRules } = require("../../policy/pii-rules");
 const { TOOL_DEFINITIONS } = require("../../tools/tool-catalog");
 
@@ -52,7 +52,14 @@ function allowedHosts(settings) {
 }
 
 function hostnameOf(url) {
-  try { return new URL(url.startsWith("//") ? `https:${url}` : url).hostname.toLowerCase(); } catch { return ""; }
+  if (typeof url !== "string") return "";
+  try {
+    const parsed = new URL(normalizeUrl(url));
+    if (parsed.protocol !== "https:" || (parsed.port !== "" && parsed.port !== "443")) return "";
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return "";
+  }
 }
 
 function analyze(session, settings, urls) {
@@ -72,7 +79,7 @@ class RemoteMediaReviewModal extends Modal {
   }
   onOpen() {
     const { contentEl, review, kind } = this;
-    const hosts = [...new Set(review.analyses.map(analysis => analysis.parts.hostname))];
+    const hosts = [...new Set(review.analyses.map(analysis => analysis.parts.hostname).filter(Boolean))];
     this.titleEl.setText(`Review remote ${kind}`);
     contentEl.addClass("llms-media-review");
     contentEl.createDiv({ cls: `llms-media-risk is-${review.level}`, text: `Risk ${LEVEL_TEXT[review.level]}` });
@@ -135,7 +142,9 @@ class RemoteMediaReviewModal extends Modal {
       table.createEl("dt", { text: label });
       table.createEl("dd", { text: value });
     };
-    row("Host", parts.host);
+    if (parts.host) row("Host", parts.host);
+    if (parts.username) row("Username", parts.username);
+    if (parts.password) row("Password", parts.password);
     if (parts.subdomains.length) row("Subdomain", parts.subdomains.join("."));
     if (parts.segments.length) row("Path", `/${parts.segments.join("/")}`);
     for (const param of parts.params) row(`Query: ${param.name}`, param.value);
@@ -167,7 +176,11 @@ function remoteMediaGate(plugin, session, app) {
     // Allowlisted hosts load without a click only when nothing about the URL looks risky.
     allow: (element, { urls }) => {
       const hosts = allowedHosts(plugin.settings);
-      if (!hosts.size || !urls.every(url => hosts.has(hostnameOf(url)))) return false;
+      if (!hosts.size || !Array.isArray(urls) || !urls.length) return false;
+      if (!urls.every(url => {
+        const host = hostnameOf(url);
+        return !!host && hosts.has(host);
+      })) return false;
       return analyze(session, plugin.settings, urls).level === "low";
     },
     review: ({ kind, urls }) => new Promise(resolve => {

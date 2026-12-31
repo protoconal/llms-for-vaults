@@ -252,3 +252,228 @@ test("vaultId salts key derivation and binds exported key files to their vault",
   delete legacySettings.vaultEncryption.vaultId;
   assert.deepEqual(await effectiveSalt(saltBytes, ""), saltBytes);
 });
+
+test("writeKeyFile atomically overwrites external files with 0600 mode and cleans up temp files on failure", async () => {
+  const app = vaultApp();
+  const dir = path.join(process.cwd(), `.llms-key-test-${crypto.randomUUID()}`);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const external = path.join(dir, "llms.key");
+    fs.writeFileSync(external, "old-content\n", { encoding: "utf8", mode: 0o644 });
+    fs.chmodSync(external, 0o644);
+    const settings = { ...freshSettings(), vaultKeyFile: external };
+    const encryption = new VaultEncryption(app, () => settings, { iterations: ITERATIONS, desktop: true });
+    await encryption.enable("hunter2");
+
+    const written = await encryption.writeKeyFile();
+    assert.equal(fs.readFileSync(external, "utf8").trim(), written);
+    if (process.platform !== "win32") {
+      assert.equal(fs.statSync(external).mode & 0o777, 0o600);
+    }
+    assert.deepEqual(fs.readdirSync(dir), ["llms.key"], "sibling temp file is removed after rename");
+
+    const targetDir = path.join(dir, "as-dir");
+    fs.mkdirSync(targetDir);
+    settings.vaultKeyFile = targetDir;
+    await assert.rejects(encryption.writeKeyFile());
+    assert.deepEqual(fs.readdirSync(dir).sort(), ["as-dir", "llms.key"], "failed rename cleans up temp file");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("changePassword and enable roll back state on key file, Keychain, or save failure", async () => {
+  const createEl = () => ({
+    setText() {},
+    empty() {},
+    show() {},
+    hide() {},
+    addClass() {},
+    createEl() { return createEl(); },
+    createDiv() { return createEl(); },
+    addEventListener() {},
+    focus() {}
+  });
+  class MockSetting {
+    constructor() { this.buttons = []; this.inputs = []; MockSetting.instances.push(this); }
+    setName(name) { this.name = name; return this; }
+    setDesc() { return this; }
+    setHeading() { return this; }
+    addDropdown(cb) { cb({ addOption() { return this; }, setValue() { return this; }, onChange() { return this; } }); return this; }
+    addToggle(cb) { cb({ setValue() { return this; }, onChange() { return this; } }); return this; }
+    addText(cb) {
+      const input = { value: "", inputEl: createEl(), setPlaceholder() { return this; }, setValue(v) { this.value = v; return this; }, getValue() { return this.value; }, onChange() { return this; } };
+      this.inputs.push(input);
+      cb(input);
+      return this;
+    }
+    addButton(cb) {
+      const button = { setButtonText(text) { this.text = text; return this; }, setCta() { return this; }, setWarning() { return this; }, onClick(fn) { this.click = fn; return this; } };
+      this.buttons.push(button);
+      cb(button);
+      return this;
+    }
+  }
+  MockSetting.instances = [];
+  class MockModal {
+    constructor(app) { this.app = app; this.contentEl = createEl(); this.titleEl = createEl(); this.modalEl = createEl(); }
+    open() { MockModal.current = this; this.onOpen(); }
+    close() { this.onClose?.(); }
+  }
+  const panelMocks = { obsidian: createObsidianMock({ Setting: MockSetting, Modal: MockModal }) };
+  const { encryptionPanel } = requireWithMocks("src/settings/encryption-panel", panelMocks);
+
+  // changePassword rolls back internally when secretStorage.setSecret throws.
+  const app = vaultApp({ secrets: {} });
+  const settings = { ...freshSettings(), vaultKeyFile: ".obsidian/llms.key" };
+  const encryption = new VaultEncryption(app, () => settings, { iterations: ITERATIONS });
+  await encryption.enable("old");
+  await encryption.remember(true);
+  const sealedBefore = await save(encryption);
+  const oldConfig = { ...settings.vaultEncryption };
+  const oldKey = encryption.key;
+  const oldRemembered = app.secrets.get(REMEMBERED_KEY_ID);
+  const oldCache = new Map(encryption.sealedCache);
+  const originalSetSecret = app.secretStorage.setSecret;
+  app.secretStorage.setSecret = () => { throw new Error("keychain locked"); };
+  await assert.rejects(encryption.changePassword("new"), /keychain locked/);
+  app.secretStorage.setSecret = originalSetSecret;
+  assert.deepEqual(settings.vaultEncryption, oldConfig);
+  assert.equal(encryption.key, oldKey);
+  assert.equal(app.secrets.get(REMEMBERED_KEY_ID), oldRemembered);
+  assert.deepEqual(encryption.sealedCache, oldCache);
+
+  // changePassword modal rolls back memory, vaultEncryption, sealed fields, and Keychain when saveSettings fails.
+  const plugin = {
+    app,
+    settings,
+    vaultEncryption: encryption,
+    saveSettings: async () => {
+      await encryption.sealAll();
+      throw new Error("disk full");
+    }
+  };
+  MockSetting.instances = [];
+  encryptionPanel(createEl(), plugin, () => {});
+  const changeBtn = MockSetting.instances.flatMap(s => s.buttons).find(b => b.text === "Change");
+  changeBtn.click();
+  const changeModal = MockModal.current;
+  await assert.rejects(changeModal.onSubmit("new-pass", { saveKeyFile: false }), /disk full/);
+  assert.deepEqual(settings.vaultEncryption, oldConfig);
+  assert.equal(encryption.key, oldKey);
+  assert.equal(app.secrets.get(REMEMBERED_KEY_ID), oldRemembered);
+  assert.deepEqual(encryption.sealedCache, oldCache);
+  assert.equal(settings.modelProviders[0].vaultKeySealed, sealedBefore.modelProviders[0].vaultKeySealed);
+
+  // changePassword modal also rolls back when writeKeyFile fails.
+  const origWriteKeyFile = encryption.writeKeyFile.bind(encryption);
+  encryption.writeKeyFile = async () => { throw new Error("cannot write key file"); };
+  await assert.rejects(changeModal.onSubmit("new-pass-2", { saveKeyFile: true }), /cannot write key file/);
+  encryption.writeKeyFile = origWriteKeyFile;
+  assert.deepEqual(settings.vaultEncryption, oldConfig);
+  assert.equal(encryption.key, oldKey);
+  assert.equal(app.secrets.get(REMEMBERED_KEY_ID), oldRemembered);
+  assert.deepEqual(encryption.sealedCache, oldCache);
+
+  // enable modal leaves encryption off when writeKeyFile or saveSettings fails.
+  const offSettings = { ...freshSettings(), vaultKeyFile: ".obsidian/llms.key" };
+  const offApp = vaultApp();
+  const offEnc = new VaultEncryption(offApp, () => offSettings, { iterations: ITERATIONS });
+  const offPlugin = {
+    app: offApp,
+    settings: offSettings,
+    vaultEncryption: offEnc,
+    saveSettings: async () => {
+      await offEnc.sealAll();
+      throw new Error("save failed");
+    }
+  };
+  MockSetting.instances = [];
+  encryptionPanel(createEl(), offPlugin, () => {});
+  const turnOnBtn = MockSetting.instances.flatMap(s => s.buttons).find(b => b.text === "Turn on");
+  turnOnBtn.click();
+  const enableModal = MockModal.current;
+  await assert.rejects(enableModal.onSubmit("first-pass", { saveKeyFile: false }), /save failed/);
+  assert.equal(offEnc.status, "off");
+  assert.equal(offEnc.key, null);
+  assert.equal(offSettings.vaultEncryption, undefined);
+  assert.equal(offSettings.modelProviders[0].vaultKeySealed, undefined);
+  assert.equal(offEnc.sealedCache.size, 0);
+});
+
+test("openUnlockModal records unlock source as file for key file button and password for typed input", async () => {
+  const createEl = () => ({
+    setText() {},
+    empty() {},
+    show() {},
+    hide() {},
+    addClass() {},
+    createEl() { return createEl(); },
+    createDiv() { return createEl(); },
+    addEventListener() {},
+    focus() {}
+  });
+  class MockSetting {
+    constructor() { this.buttons = []; this.inputs = []; MockSetting.instances.push(this); }
+    setName() { return this; }
+    setDesc() { return this; }
+    addText(cb) {
+      const input = { value: "", inputEl: createEl(), getValue() { return this.value; } };
+      this.inputs.push(input);
+      cb(input);
+      return this;
+    }
+    addButton(cb) {
+      const button = { setButtonText(text) { this.text = text; return this; }, setCta() { return this; }, onClick(fn) { this.click = fn; return this; } };
+      this.buttons.push(button);
+      cb(button);
+      return this;
+    }
+  }
+  MockSetting.instances = [];
+  class MockModal {
+    constructor(app) { this.app = app; this.contentEl = createEl(); this.titleEl = createEl(); this.modalEl = createEl(); }
+    open() { MockModal.current = this; this.onOpen(); }
+    close() { this.onClose?.(); }
+  }
+  const panelPath = path.resolve("src/settings/encryption-panel.js");
+  const savedPanel = require.cache[panelPath];
+  delete require.cache[panelPath];
+  try {
+    const panelMocks = { obsidian: createObsidianMock({ Setting: MockSetting, Modal: MockModal }) };
+    const { openUnlockModal } = requireWithMocks("src/settings/encryption-panel", panelMocks);
+
+    const sources = [];
+    const app = vaultApp({ files: { ".obsidian/llms.key": "secret-pass\n" } });
+    const settings = { ...freshSettings(), vaultKeyFile: ".obsidian/llms.key" };
+    const encryption = new VaultEncryption(app, () => settings, { iterations: ITERATIONS });
+    await encryption.enable("secret-pass");
+    await save(encryption);
+    encryption.lock();
+    const origUnlock = encryption.unlockWithKeyFile.bind(encryption);
+    encryption.unlockWithKeyFile = async (value, source) => {
+      sources.push(source);
+      return origUnlock(value, source);
+    };
+    const plugin = { app, settings, vaultEncryption: encryption, vaultKeysUnlocked: async () => {} };
+
+    MockSetting.instances = [];
+    openUnlockModal(plugin);
+    const useFileBtn = MockSetting.instances.flatMap(s => s.buttons).find(b => b.text === "Use password file");
+    await useFileBtn.click();
+    assert.equal(encryption.unlockedBy, "file");
+
+    encryption.lock();
+    MockSetting.instances = [];
+    openUnlockModal(plugin);
+    const passwordInput = MockSetting.instances.flatMap(s => s.inputs)[0];
+    passwordInput.value = "secret-pass";
+    const unlockBtn = MockSetting.instances.flatMap(s => s.buttons).find(b => b.text === "Unlock");
+    await unlockBtn.click();
+    assert.equal(encryption.unlockedBy, "password");
+    assert.deepEqual(sources, ["file", "password"]);
+  } finally {
+    if (savedPanel) require.cache[panelPath] = savedPanel;
+    else delete require.cache[panelPath];
+  }
+});

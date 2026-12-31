@@ -10,17 +10,121 @@ async function readFileRange(vault, file, offset) {
   return JSON.stringify({ path: file.path, offset, text: text.slice(offset, end), nextOffset: end < text.length ? end : null });
 }
 
+function skipJsonWhitespace(content, pos) {
+  while (pos < content.length) {
+    const ch = content.charCodeAt(pos);
+    if (ch !== 0x20 && ch !== 0x09 && ch !== 0x0a && ch !== 0x0d) break;
+    pos++;
+  }
+  return pos;
+}
+
+function skipJsonString(content, pos) {
+  if (content.charCodeAt(pos) !== 0x22) throw new Error("Could not identify vault content in tool result.");
+  let i = pos + 1;
+  while (i < content.length) {
+    const ch = content.charCodeAt(i);
+    if (ch === 0x22) return i + 1;
+    if (ch === 0x5c) { i += 2; continue; }
+    i++;
+  }
+  throw new Error("Could not identify vault content in tool result.");
+}
+
+function skipJsonValue(content, pos) {
+  pos = skipJsonWhitespace(content, pos);
+  const ch = content.charCodeAt(pos);
+  if (ch === 0x22) return skipJsonString(content, pos);
+  if (ch === 0x7b) {
+    pos = skipJsonWhitespace(content, pos + 1);
+    if (content.charCodeAt(pos) === 0x7d) return pos + 1;
+    while (pos < content.length) {
+      pos = skipJsonWhitespace(content, skipJsonString(content, pos));
+      if (content.charCodeAt(pos) !== 0x3a) break;
+      pos = skipJsonWhitespace(content, skipJsonValue(content, pos + 1));
+      if (content.charCodeAt(pos) === 0x7d) return pos + 1;
+      if (content.charCodeAt(pos) !== 0x2c) break;
+      pos = skipJsonWhitespace(content, pos + 1);
+    }
+    throw new Error("Could not identify vault content in tool result.");
+  }
+  if (ch === 0x5b) {
+    pos = skipJsonWhitespace(content, pos + 1);
+    if (content.charCodeAt(pos) === 0x5d) return pos + 1;
+    while (pos < content.length) {
+      pos = skipJsonWhitespace(content, skipJsonValue(content, pos));
+      if (content.charCodeAt(pos) === 0x5d) return pos + 1;
+      if (content.charCodeAt(pos) !== 0x2c) break;
+      pos = skipJsonWhitespace(content, pos + 1);
+    }
+    throw new Error("Could not identify vault content in tool result.");
+  }
+  while (pos < content.length) {
+    const c = content.charCodeAt(pos);
+    if (c === 0x2c || c === 0x5d || c === 0x7d || c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) return pos;
+    pos++;
+  }
+  return pos;
+}
+
+function objectFieldStringSpan(content, objStart, field) {
+  let pos = skipJsonWhitespace(content, objStart);
+  if (content.charCodeAt(pos) !== 0x7b) throw new Error("Could not identify vault content in tool result.");
+  pos = skipJsonWhitespace(content, pos + 1);
+  let found = null;
+  if (content.charCodeAt(pos) === 0x7d) throw new Error("Could not identify vault content in tool result.");
+  while (pos < content.length) {
+    const keyStart = pos;
+    const keyEnd = skipJsonString(content, keyStart);
+    const key = JSON.parse(content.slice(keyStart, keyEnd));
+    pos = skipJsonWhitespace(content, keyEnd);
+    if (content.charCodeAt(pos) !== 0x3a) throw new Error("Could not identify vault content in tool result.");
+    pos = skipJsonWhitespace(content, pos + 1);
+    if (key === field) {
+      const valEnd = skipJsonString(content, pos);
+      found = { start: pos + 1, end: valEnd - 1 };
+      pos = valEnd;
+    } else {
+      pos = skipJsonValue(content, pos);
+    }
+    pos = skipJsonWhitespace(content, pos);
+    if (content.charCodeAt(pos) === 0x7d) {
+      if (!found) throw new Error("Could not identify vault content in tool result.");
+      return { ...found, endPos: pos + 1 };
+    }
+    if (content.charCodeAt(pos) !== 0x2c) throw new Error("Could not identify vault content in tool result.");
+    pos = skipJsonWhitespace(content, pos + 1);
+  }
+  throw new Error("Could not identify vault content in tool result.");
+}
+
 function sourcedJson(content, items, field) {
-  let cursor = 0;
-  const sources = items.map(({ path, text }) => {
-    const needle = `${JSON.stringify(field)}:${JSON.stringify(text)}`;
-    const index = content.indexOf(needle, cursor);
-    if (index < 0) throw new Error("Could not identify vault content in tool result.");
-    const start = index + JSON.stringify(field).length + 2;
-    const end = start + JSON.stringify(text).length - 2;
-    cursor = end + 1;
-    return { path, start, end };
-  });
+  let pos = skipJsonWhitespace(content, 0);
+  const sources = [];
+  if (content.charCodeAt(pos) === 0x5b) {
+    pos = skipJsonWhitespace(content, pos + 1);
+    for (let i = 0; i < items.length; i++) {
+      if (i > 0) {
+        if (content.charCodeAt(pos) !== 0x2c) throw new Error("Could not identify vault content in tool result.");
+        pos = skipJsonWhitespace(content, pos + 1);
+      }
+      const span = objectFieldStringSpan(content, pos, field);
+      if (JSON.parse(content.slice(span.start - 1, span.end + 1)) !== items[i].text) {
+        throw new Error("Could not identify vault content in tool result.");
+      }
+      sources.push({ path: items[i].path, start: span.start, end: span.end });
+      pos = skipJsonWhitespace(content, span.endPos);
+    }
+    if (content.charCodeAt(pos) !== 0x5d) throw new Error("Could not identify vault content in tool result.");
+  } else if (content.charCodeAt(pos) === 0x7b && items.length === 1) {
+    const span = objectFieldStringSpan(content, pos, field);
+    if (JSON.parse(content.slice(span.start - 1, span.end + 1)) !== items[0].text) {
+      throw new Error("Could not identify vault content in tool result.");
+    }
+    sources.push({ path: items[0].path, start: span.start, end: span.end });
+  } else {
+    throw new Error("Could not identify vault content in tool result.");
+  }
   return { content, sources };
 }
 

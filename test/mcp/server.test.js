@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
 const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
+const { McpServer } = require("@modelcontextprotocol/sdk/server/mcp.js");
 const { StreamableHTTPServerTransport } = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
 const { LoopbackMcpServer } = require("../../src/mcp/server");
 
@@ -257,4 +258,56 @@ test("surfaces sanitized session shutdown errors and still stops listening", asy
   assert.deepEqual(logged, ["[LLMs for Vaults] Local MCP session shutdown failed."]);
   await assert.rejects(fetch(started.url));
   await client.close();
+});
+
+test("closes newly created MCP session objects when initialize fails or throws without registering", async t => {
+  const server = makeServer();
+  t.after(() => server.stop());
+  const started = await server.enable();
+
+  let transportCloses = 0;
+  let mcpCloses = 0;
+  const originalTransportClose = StreamableHTTPServerTransport.prototype.close;
+  const originalMcpClose = McpServer.prototype.close;
+  const originalHandleRequest = StreamableHTTPServerTransport.prototype.handleRequest;
+  StreamableHTTPServerTransport.prototype.close = async function close() {
+    transportCloses++;
+    return originalTransportClose.call(this);
+  };
+  McpServer.prototype.close = async function close() {
+    mcpCloses++;
+    return originalMcpClose.call(this);
+  };
+  try {
+    // Missing required Accept header causes handleRequest to finish with 406 and no sessionId.
+    const rejected = await initializeFetch(started, { headers: { accept: "application/json" } });
+    assert.equal(rejected.status, 406);
+    assert.ok(transportCloses >= 1);
+    assert.ok(mcpCloses >= 1);
+
+    // Throwing during handleRequest before initialization must also close both transport and mcp.
+    transportCloses = 0;
+    mcpCloses = 0;
+    StreamableHTTPServerTransport.prototype.handleRequest = async () => {
+      throw new Error("boom during initialize");
+    };
+    const failed = await initializeFetch(started);
+    assert.equal(failed.status, 500);
+    assert.ok(transportCloses >= 1);
+    assert.ok(mcpCloses >= 1);
+
+    // A successful initialize registers the session and must NOT be closed by #handleRequest.
+    StreamableHTTPServerTransport.prototype.handleRequest = originalHandleRequest;
+    transportCloses = 0;
+    mcpCloses = 0;
+    const client = await connectMcp(t, started);
+    assert.equal(transportCloses, 0);
+    assert.equal(mcpCloses, 0);
+    const tools = await client.listTools();
+    assert.deepEqual(tools.tools.map(tool => tool.name), ["vault_obsidian_search"]);
+  } finally {
+    StreamableHTTPServerTransport.prototype.close = originalTransportClose;
+    McpServer.prototype.close = originalMcpClose;
+    StreamableHTTPServerTransport.prototype.handleRequest = originalHandleRequest;
+  }
 });

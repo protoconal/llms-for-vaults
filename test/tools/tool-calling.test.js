@@ -642,3 +642,73 @@ test("chat reports non-streaming reasoning and streams OpenAI SSE and Ollama NDJ
   assert.deepEqual(ollamaReasoning, ["local thought"]);
   assert.deepEqual(ollamaContent, ["local reply"]);
 });
+
+test("sourcedJson resolves exact property spans even when path contains colliding JSON text", async () => {
+  const { vaultTools } = require("../../src/tools/vault-tools");
+  const craftedPath = 'notes/a"excerpt":"hit"b.md';
+  const excerpt = "hit";
+  const vault = {
+    getFiles: () => [{ path: craftedPath, name: "a.md", extension: "md", stat: { mtime: 1 } }],
+    getMarkdownFiles: () => [{ path: craftedPath, name: "a.md", extension: "md", stat: { mtime: 1 } }],
+    cachedRead: async () => excerpt,
+    getAbstractFileByPath: () => ({ path: craftedPath, name: "a.md", extension: "md", stat: { mtime: 1 } })
+  };
+  const tools = vaultTools({
+    vault,
+    attachmentPaths: [],
+    requestToolPermission: async () => true,
+    contextMessage: () => "",
+    includeSourceMetadata: true
+  });
+  const result = await tools.searchNotes("hit");
+  assert.equal(result.sources.length, 1);
+  const { path, start, end } = result.sources[0];
+  assert.equal(path, craftedPath);
+  assert.equal(result.content.slice(start, end), excerpt);
+  assert.equal(result.content.slice(start - 11, start), '"excerpt":"');
+  const readResult = await tools.readFile({ path: craftedPath, offset: 0 });
+  assert.equal(readResult.sources.length, 1);
+  assert.equal(readResult.content.slice(readResult.sources[0].start, readResult.sources[0].end), excerpt);
+});
+
+test("disclosedPaths reports partially redacted notes as unredacted", async t => {
+  quiet(t);
+  const { annotateFileSources } = require("../../src/policy/pii-scan");
+  const emailRule = { id: "email", name: "Email address", pattern: String.raw`(?i)\b\S+@\S+\.\S+\b`, targets: ["all_vault_content"] };
+  const phoneRule = { id: "phone", name: "Phone number", pattern: String.raw`\b[0-9]{3}-[0-9]{3}-[0-9]{4}\b`, targets: ["all_vault_content"] };
+  const content = "Email secret@example.com phone 555-123-4567";
+  const noteMsg = annotateFileSources({ role: "system", content }, [
+    { path: "mixed.md", start: 0, end: content.length }
+  ]);
+  const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [emailRule, phoneRule] });
+  respond = () => ok({ role: "assistant", content: "ok" });
+  const sent = [];
+  assert.equal(await client.chat([noteMsg], {
+    notePiiActions: new Map([["mixed.md", new Map([["email", "redact"]])]]),
+    onSensitiveContent: () => true,
+    onRequestSent: payload => sent.push(payload)
+  }), "ok");
+  assert.equal(JSON.parse(requests[0].body).messages[0].content, "Email [REDACTED: Email address] phone 555-123-4567");
+  assert.deepEqual(sent[0].unredactedPaths, ["mixed.md"]);
+  assert.deepEqual(sent[0].redactedPaths, []);
+});
+
+test("privacy gate redacts depth-limit findings with targeted-only rules without looping", async t => {
+  quiet(t);
+  let nested = "token-123";
+  for (let i = 0; i < 6; i++) nested = JSON.stringify({ value: nested });
+  let prompts = 0;
+  respond = () => ok({ role: "assistant", content: "ok" });
+  const client = new ModelClient({ ...settings, piiScanEnabled: true, piiRules: [
+    { id: "tok", name: "Token", pattern: "token-[0-9]+", targets: ["vault_read_file"] }
+  ] });
+  assert.equal(await client.chat([{ role: "user", content: nested }], {
+    onSensitiveContent: () => {
+      prompts++;
+      if (prompts > 2) throw new Error("Infinite redact loop");
+      return { action: "redact" };
+    }
+  }), "ok");
+  assert.equal(prompts, 1);
+  assert.match(JSON.parse(requests[0].body).messages[0].content, /\[PII_SCAN_DEPTH_LIMIT\]/);
+});

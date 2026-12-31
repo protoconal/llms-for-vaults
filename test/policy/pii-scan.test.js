@@ -284,3 +284,97 @@ test("the clean-message cache skips messages that matched nothing, but not match
   clean.add(cachedButSensitive);
   assert.deepEqual(findSensitiveContent([cachedButSensitive], rules, new WeakMap(), new Map(), clean), []);
 });
+
+test("embedded JSON escapes inside non-JSON-prefixed text are decoded, attributed, redacted, and depth-limited", () => {
+  const emailRule = DEFAULT_PII_RULES.find(rule => rule.id === "email-address");
+  const prefixed = 'Result: {"email":"alice\\u0040example.com"}';
+  const msg = annotateFileSources({ role: "user", content: prefixed }, [
+    { path: "embedded.md", start: 0, end: prefixed.length }
+  ]);
+  const [prefixedFinding] = findSensitiveContent([msg], [emailRule]);
+  assert.deepEqual(prefixedFinding.matches, ["alice@example.com"]);
+  assert.deepEqual(prefixedFinding.paths, ["embedded.md"]);
+  const [redactedPrefixed] = redactSensitiveContent([msg], [emailRule]);
+  assert.equal(redactedPrefixed.content, 'Result: {"email":"[REDACTED: Email address]"}');
+  assert.equal(findSensitiveContent([redactedPrefixed], [emailRule]).length, 0);
+  assert.equal(redactedPrefixed.piiRedactedPaths.has("embedded.md"), true);
+
+  const fenced = 'Here:\n```json\n{"email":"bob\\u0040example.com"}\n```';
+  const [redactedFenced] = redactSensitiveContent([{ role: "user", content: fenced }], [emailRule]);
+  assert.equal(redactedFenced.content, 'Here:\n```json\n{"email":"[REDACTED: Email address]"}\n```');
+  assert.equal(findSensitiveContent([redactedFenced], [emailRule]).length, 0);
+
+  const standalone = 'email = "carol\\u0040example.com"';
+  const [redactedStandalone] = redactSensitiveContent([{ role: "user", content: standalone }], [emailRule]);
+  assert.equal(redactedStandalone.content, 'email = "[REDACTED: Email address]"');
+
+  const doubleEncoded = 'Payload: "{\\"email\\":\\"dana\\\\u0040example.com\\"}"';
+  assert.deepEqual(findSensitiveContent([{ role: "user", content: doubleEncoded }], [emailRule])[0].matches, ["dana@example.com"]);
+  const [redactedDouble] = redactSensitiveContent([{ role: "user", content: doubleEncoded }], [emailRule]);
+  assert.equal(findSensitiveContent([redactedDouble], [emailRule]).length, 0);
+
+  const brokenPrefix = 'Result: {"email":"eve\\u0040example.com", broken';
+  assert.deepEqual(findSensitiveContent([{ role: "user", content: brokenPrefix }], [emailRule])[0].matches, ["eve@example.com"]);
+
+  let nested = "alice\\u0040example.com";
+  for (let i = 0; i < 6; i++) nested = JSON.stringify({ value: nested });
+  const deepPrefixed = { role: "user", content: `Result: ${nested}` };
+  assert.ok(findSensitiveContent([deepPrefixed], [emailRule]).some(f => f.ruleId === "__pii_scan_depth_limit"));
+  const [redactedDeep] = redactSensitiveContent([deepPrefixed], [emailRule]);
+  assert.match(redactedDeep.content, /\[PII_SCAN_DEPTH_LIMIT\]/);
+  assert.equal(findSensitiveContent([redactedDeep], [emailRule]).length, 0);
+});
+
+test("redactSensitiveContent preserves own __proto__ keys without mutating prototypes", () => {
+  const rules = validatePiiRules([
+    { id: "secret", name: "Secret", pattern: "secret", targets: [ALL_VAULT_CONTENT] }
+  ], toolNames);
+  const message = JSON.parse('{"role":"user","content":"secret","__proto__":{"polluted":true,"nested":"secret"}}');
+  const [redacted] = redactSensitiveContent([message], rules);
+  assert.equal(Object.getPrototypeOf(redacted), Object.prototype);
+  assert.equal(redacted.polluted, undefined);
+  assert.equal(Object.prototype.hasOwnProperty.call(redacted, "__proto__"), true);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(redacted, "__proto__").value, {
+    polluted: true,
+    nested: "[REDACTED: Secret]"
+  });
+});
+
+test("depth-limit findings with targeted-only rules redact cleanly without looping", () => {
+  const rules = validatePiiRules([
+    { id: "tok", name: "Token", pattern: "token-[0-9]+", targets: ["vault_read_file"] }
+  ], toolNames);
+  let nested = "token-123";
+  for (let i = 0; i < 6; i++) nested = JSON.stringify({ value: nested });
+  const conversation = [{ role: "user", content: nested }];
+  assert.ok(findSensitiveContent(conversation, rules).some(f => f.ruleId === "__pii_scan_depth_limit"));
+  const redacted = redactSensitiveContent(conversation, rules);
+  assert.notEqual(redacted[0], conversation[0]);
+  assert.match(redacted[0].content, /\[PII_SCAN_DEPTH_LIMIT\]/);
+  assert.equal(findSensitiveContent(redacted, rules).length, 0);
+});
+
+test("chunked RE2 and JSON scanning handle multi-megabyte inputs across boundaries and surrogates", () => {
+  const emailRule = DEFAULT_PII_RULES.find(rule => rule.id === "email-address");
+  const boundary = 1024 * 1024;
+  const email = "boundary@example.com";
+  const text = "a".repeat(boundary - 6) + " " + email + " " + "b".repeat(5.5 * 1024 * 1024) + " tail@example.com";
+  const message = { role: "user", content: text };
+  const [finding] = findSensitiveContent([message], [emailRule]);
+  assert.deepEqual(finding.matches, [email, "tail@example.com"]);
+  const [redacted] = redactSensitiveContent([message], [emailRule]);
+  assert.equal(findSensitiveContent([redacted], [emailRule]).length, 0);
+  assert.equal(redacted.content.includes("[REDACTED: Email address]"), true);
+  assert.equal(redacted.content.split("[REDACTED: Email address]").length - 1, 2);
+
+  // Surrogate pair right at the chunk boundary and huge JSON string token (no RE2 OOM).
+  const jsonText = JSON.stringify({
+    text: "x".repeat(boundary - 1) + "😀 " + email + " " + "y".repeat(5.5 * 1024 * 1024)
+  });
+  const jsonMsg = { role: "tool", content: jsonText };
+  const [jsonFinding] = findSensitiveContent([jsonMsg], [emailRule]);
+  assert.deepEqual(jsonFinding.matches, [email]);
+  const [redactedJson] = redactSensitiveContent([jsonMsg], [emailRule]);
+  assert.equal(JSON.parse(redactedJson.content).text.includes("[REDACTED: Email address]"), true);
+  assert.equal(findSensitiveContent([redactedJson], [emailRule]).length, 0);
+});

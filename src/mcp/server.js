@@ -316,15 +316,15 @@ class LoopbackMcpServer {
       }, async args => this.#invokeTool(toolName, args));
     }
 
-    let transport;
-    transport = new StreamableHTTPServerTransport({
+    let session;
+    const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       onsessioninitialized: sessionId => {
         if (!this.#active || this.#sessions.size >= MAX_SESSIONS) {
           void transport.close();
           return;
         }
-        this.#sessions.set(sessionId, { transport, mcp: server });
+        this.#sessions.set(sessionId, session);
       },
       onsessionclosed: sessionId => this.#sessions.delete(sessionId),
       maxRequestBodySize: MAX_REQUEST_BYTES
@@ -334,7 +334,8 @@ class LoopbackMcpServer {
       if (id) this.#sessions.delete(id);
       void server.close().catch(() => this.#reportSessionShutdownFailure());
     };
-    return { transport, mcp: server };
+    session = { transport, mcp: server };
+    return session;
   }
 
   // Every await can outlast a stop, a credential revocation, a tool deselection or a vault switch, so the call is
@@ -409,6 +410,7 @@ class LoopbackMcpServer {
 
     const sessionId = request.headers["mcp-session-id"];
     let session = typeof sessionId === "string" ? this.#sessions.get(sessionId) : undefined;
+    let createdSession = false;
     if (request.method === "POST" && !sessionId) {
       if (body?.method !== "initialize" || this.#sessions.size >= MAX_SESSIONS) {
         return reject(400, "Invalid MCP session.");
@@ -419,16 +421,27 @@ class LoopbackMcpServer {
         await this.#closeSession(session);
         return reject(500, "Could not initialize MCP session.");
       }
+      createdSession = true;
     } else if (!session) {
       return reject(404, "MCP session not found.");
     }
-    if (!this.#active) return reject(503, "Server stopped.");
+    if (!this.#active) {
+      if (createdSession) await this.#closeSession(session);
+      return reject(503, "Server stopped.");
+    }
     response.setHeader("cache-control", "no-store");
     try {
       await session.transport.handleRequest(request, response, body);
     } catch {
       if (!response.headersSent) reject(500, "MCP request failed.");
       else if (!response.writableEnded) response.end();
+    } finally {
+      if (createdSession) {
+        const initializedId = session.transport.sessionId;
+        if (!initializedId || this.#sessions.get(initializedId) !== session) {
+          await this.#closeSession(session);
+        }
+      }
     }
   }
 }

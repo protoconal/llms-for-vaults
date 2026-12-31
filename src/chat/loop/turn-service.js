@@ -29,7 +29,7 @@ async function answerTurn(plugin, question, request = {}, hooks = {}) {
   const { onCompaction = null, ...loopCapabilities } = capabilities;
   const { onSearch = null, onCompactionUsage = null, ...loopObservers } = observers;
   const { requestToolPermission = null, requestExternalToolPermission = null, onSensitiveContent = null } = loopCapabilities;
-  const { onLimitWarning = null, onContextEvent = null } = loopObservers;
+  const { onLimitWarning = null, onContextEvent = null, onSensitiveContentAutoAction = null } = loopObservers;
   plugin.refreshCredentials();
   const settings = {
     ...plugin.settings,
@@ -110,7 +110,8 @@ async function answerTurn(plugin, question, request = {}, hooks = {}) {
   ];
   const budget = onCompaction ? await models.chatBudget(onLimitWarning) : null;
   const compacted = onCompaction ? await compactConversation(models, summary, history, {
-    budget, buildMessages, tools: options, onUsage: onCompactionUsage, onLimitWarning, onSensitiveContent, onContextEvent, signal
+    budget, buildMessages, tools: options, onUsage: onCompactionUsage, onLimitWarning, onSensitiveContent,
+    onSensitiveContentAutoAction, onContextEvent, signal
   }) : { history, summary };
   const didCompact = compacted.summary !== summary || compacted.history.length !== history.length;
   if (didCompact && typeof onCompaction === "function") await onCompaction(compacted);
