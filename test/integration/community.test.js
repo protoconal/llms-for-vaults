@@ -120,6 +120,11 @@ test("the bundle workflow is triggered by bare version tags and the binaries wor
   const guard = verify.indexOf("git merge-base --is-ancestor HEAD origin/main");
   assert.ok(guard > 0 && guard < verify.indexOf("run: node "), "the ancestry check runs before repository scripts");
   assert.match(verify, /fetch-depth: 0/);
+  // The job that can write releases keeps no token in .git and runs no install scripts.
+  const release = workflow.slice(workflow.indexOf("\n  release:"));
+  assert.match(release, /persist-credentials: false/);
+  assert.match(release, /npm ci --ignore-scripts/);
+  assert.ok(release.indexOf("!= \"$RELEASE_COMMIT\"") < release.indexOf("gh release create"), "the tag is re-checked before the release");
   const binaries = fs.readFileSync(path.join(root, ".github/workflows/sqlite-binaries.yml"), "utf8");
   const names = [...binaries.matchAll(/- \{ name: ([a-z0-9-]+),/g)].map(match => match[1]);
   assert.deepEqual(names.sort(), Object.keys(PLATFORMS).sort());

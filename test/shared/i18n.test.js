@@ -54,8 +54,11 @@ function fixture(files) {
 
 test("check-locales reports missing, unused, stale and mismatched keys", t => {
   const root = fixture({
-    "src/panel.js": 'const { t } = require("./shared/i18n");\nt("a.used"); t("a.missing"); t("a.count", { count: 2 }); t(dynamicKey);',
+    "src/panel.js": 'const { t } = require("./shared/i18n");\nt("a.used"); t("a.missing"); t("a.count", { count: 2 }); t(dynamicKey);\nt("a.count");',
     "src/other.js": 't("not.checked");',
+    "src/Panel.svelte": '<script>\nimport { t } from "./shared/i18n.js";\nconst label = "Script text";\n</script>\n' +
+      '<p>{t("a.used", { name: "x" })}<br />&nbsp;</p>\n<!-- A comment -->\n<button title="Hard-coded" onclick={() => go("x")}>Save</button>\n' +
+      '<style>p::after { content: "Style"; }</style>',
     "src/locales/en.json": { "a.used": "Used {name}", "a.unused": "Unused", "a.count_one": "One", "a.count_other": "{count}" },
     "src/locales/de.json": { "a.used": "Benutzt {nme}", "a.gone": "Weg", "a.count_few": "{count}" },
     "src/locales/Bad.json": {}
@@ -67,8 +70,11 @@ test("check-locales reports missing, unused, stale and mismatched keys", t => {
     'de.json: "a.gone" is not in en.json.',
     'de.json: "a.used" uses {nme}, which the English text does not have.',
     'en.json: "a.unused" is not used by any t() call.',
+    'src/Panel.svelte:7: "Save" must use t().',
+    'src/Panel.svelte:7: title="Hard-coded" must use t().',
     'src/panel.js: "a.missing" is missing from en.json; add its English text.',
-    "src/panel.js:2: t() keys must be string literals so they can be checked."
+    "src/panel.js:2: t() keys must be string literals so they can be checked.",
+    'src/panel.js:3: "a.count" has only plural forms, so its t() call needs a count.'
   ]);
 });
 

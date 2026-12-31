@@ -164,10 +164,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
-      - run: npm ci
+      # This job can write releases and attestations, so no dependency install script runs here; packaging needs
+      # only fflate.
+      - run: npm ci --ignore-scripts
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: plugin-bundle
@@ -188,6 +191,20 @@ jobs:
             release/manifest.json
             release/styles.css
             release/*.zip
+      # The tag could have been moved since `verify` tested its commit; protect version tags to rule this out fully.
+      - name: Require the tag to still point at the verified commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_COMMIT: ${{ needs.verify.outputs.commit }}
+        run: |
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" --jq '.object.type + " " + .object.sha')
+          if [ "$type" = tag ]; then
+            sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)"
+          fi
+          if [ "$sha" != "$RELEASE_COMMIT" ]; then
+            echo "::error::$RELEASE_TAG now points at $sha, not the verified commit $RELEASE_COMMIT."
+            exit 1
+          fi
       - run: |
           if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"; then
             notes="$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \

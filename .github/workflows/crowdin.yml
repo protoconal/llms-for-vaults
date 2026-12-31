@@ -12,16 +12,19 @@ concurrency:
   group: crowdin
   cancel-in-progress: false
 jobs:
+  # Talks to Crowdin and runs the checks with a read-only token; only the pull-request job can write, and it runs no
+  # repository code or dependencies.
   sync:
     # Does nothing until the CROWDIN_PROJECT_ID variable and CROWDIN_PERSONAL_TOKEN secret are configured.
     if: vars.CROWDIN_PROJECT_ID != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      pull-requests: write
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
@@ -38,27 +41,67 @@ jobs:
         env:
           CROWDIN_PROJECT_ID: ${{ vars.CROWDIN_PROJECT_ID }}
           CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}
-      # Translations are checked here because pull requests opened with GITHUB_TOKEN do not start other workflows.
-      - name: Check translations and open a pull request
+      - name: Check the downloaded translations
+        id: check
         if: github.event_name != 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
+          # The Crowdin action runs in a container as root.
           sudo chown -R "$(id -u):$(id -g)" src/locales
           node scripts/check-locales.js --sync
           if [ -z "$(git status --porcelain -- src/locales)" ]; then
             echo "No translation changes."
-            exit 0
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Pull requests opened with GITHUB_TOKEN start no other workflows, so the test workflow's checks run here.
+      - if: steps.check.outputs.changed == 'true'
+        run: npm ci
+      - if: steps.check.outputs.changed == 'true'
+        run: npm run lint
+      - if: steps.check.outputs.changed == 'true'
+        run: npm test
+      - if: steps.check.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: locales
+          path: src/locales
+          if-no-files-found: error
+  pull-request:
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rm -rf src/locales
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: locales
+          path: src/locales
+      - name: Open or update the translations pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -n "$(find src/locales -type f ! -name '*.json')" ]; then
+            echo "::error::The translations artifact may contain only JSON catalogs."
+            exit 1
           fi
           branch=l10n/crowdin
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -C "$branch"
-          git add src/locales
+          git add -A -- src/locales
           git commit -m "chore(l10n): update translations from Crowdin"
-          git push --force origin "$branch"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
           if [ "$(gh pr view "$branch" --json state --jq .state 2>/dev/null)" != "OPEN" ]; then
-            gh pr create --base "${{ github.event.repository.default_branch }}" --head "$branch" \
+            gh pr create --base "$BASE" --head "$branch" \
               --title "chore(l10n): update translations from Crowdin" \
-              --body "Translations downloaded from Crowdin and checked with \`npm run i18n:check\`. Close and reopen this pull request to run the test workflow."
+              --body "Translations downloaded from Crowdin. Lint, \`npm run i18n:check\` and \`npm test\` passed in $RUN_URL. Close and reopen this pull request if branch protection needs the test workflow's checks."
           fi
