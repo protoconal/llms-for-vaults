@@ -65,8 +65,31 @@ test("selected models use their provider's endpoint and key independently", asyn
 });
 
 test("provider panel saves multiple model IDs and reports failed persistence", async () => {
+  const makeEl = (tag = "div", options = {}) => {
+    const el = {
+      tag,
+      cls: options.cls || "",
+      attr: options.attr || {},
+      text: options.text || "",
+      className: "",
+      children: [],
+      listeners: {},
+      classList: {
+        active: new Set(),
+        toggle(name, force) { if (force ?? !this.active.has(name)) this.active.add(name); else this.active.delete(name); },
+        contains(name) { return this.active.has(name); }
+      },
+      setText(text) { this.text = text; },
+      empty() { this.children = []; },
+      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      createDiv(opts = {}) { const child = makeEl("div", opts); this.children.push(child); return child; },
+      createSpan(opts = {}) { const child = makeEl("span", opts); this.children.push(child); return child; },
+      createEl(childTag, opts = {}) { const child = makeEl(childTag, opts); this.children.push(child); return child; }
+    };
+    return el;
+  };
   class Modal {
-    constructor(app) { Modal.current = this; this.app = app; this.titleEl = { setText() {} }; this.contentEl = { empty() {} }; }
+    constructor(app) { Modal.current = this; this.app = app; this.titleEl = { setText() {} }; this.contentEl = makeEl(); }
     open() { this.onOpen(); }
     close() { this.onClose(); }
   }
@@ -82,7 +105,7 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
     addComponent(create) { (this.controls ||= []).push(create({})); return this; }
     addControl(callback) {
       const control = { inputEl: {}, addOption() { return this; }, setValue(value) { this.value = value; return this; },
-        setButtonText() { return this; }, setCta() { return this; }, setDisabled() { return this; },
+        setButtonText(text) { this.text = text; return this; }, setCta() { return this; }, setDisabled() { return this; },
         onChange(fn) { this.change = fn; return this; }, onClick(fn) { this.click = fn; return this; } };
       (this.controls ||= []).push(control); callback(control); return this;
     }
@@ -109,11 +132,21 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   field("Name").change("Remote");
   field("Base URL").change("https://example.com/v1");
   assert.equal(Setting.instances.some(s => s.name === "Obsidian secret"), false, "no Keychain without secret storage");
+  const providerModal = Modal.current;
+  const row = providerModal.contentEl.children.find(child => child.cls === "llms-credential-sources");
+  assert.ok(row, "credential sources render in a single row");
+  assert.deepEqual(row.children.map(col => col.attr["data-source"]), ["vault", "obsidian", "environment"]);
+  assert.deepEqual(row.children.map(col => col.attr["data-priority"]), ["1", "2", "3"]);
+  const vaultCol = row.children.find(col => col.attr["data-source"] === "vault");
+  const vaultButton = vaultCol.children.find(child => child.tag === "button");
+  vaultButton.listeners.click[0]();
   await field("Vault key").change("secret");
+  assert.equal(vaultCol.classList.contains("is-active"), true);
   assert.equal(Setting.instances.findLast(s => s.name === "In use").desc, "Vault key");
+  Modal.current.close();
   field("Chat models").change("first\nsecond");
   field("Embedding models").change("embed");
-  const save = Setting.instances.findLast(s => !s.name && s.controls?.[0]?.click);
+  const save = Setting.instances.findLast(s => !s.name && s.controls?.[0]?.text === "Save");
   fail = true;
   await save.controls[0].click();
   assert.equal(settings.modelProviders.length, 1);
@@ -138,14 +171,23 @@ test("provider panel saves multiple model IDs and reports failed persistence", a
   plugin.app = { secretStorage: { getSecret: id => secrets.get(id) ?? null, setSecret() {}, listSecrets: () => [...secrets.keys()] } };
   providersTab({ createDiv() {} }, plugin, () => {});
   Setting.instances.findLast(s => s.name === "Remote").controls[1].click(); // Edit
+  const editRow = Modal.current.contentEl.children.find(child => child.cls === "llms-credential-sources");
+  const editObsidianCol = editRow.children.find(col => col.attr["data-source"] === "obsidian");
+  const editVaultCol = editRow.children.find(col => col.attr["data-source"] === "vault");
+  editObsidianCol.children.find(child => child.tag === "button").listeners.click[0]();
   assert.equal(Setting.instances.some(s => s.name === "Found secret: unrelated"), false);
   const found = Setting.instances.findLast(s => s.name === "Found secret: example-token");
   await found.controls[0].click();
   assert.equal(field("Obsidian secret").value, "example-token");
+  Modal.current.close();
   assert.equal(Setting.instances.findLast(s => s.name === "In use").desc, "Vault key", "the global order prefers the vault key");
-  await Setting.instances.findLast(s => s.name === "Credential order").controls[0].change("obsidian,vault,environment");
+  // Dragging Obsidian secret onto Vault key moves it to priority 1 (leftmost).
+  editObsidianCol.listeners.dragstart[0]({});
+  await editVaultCol.listeners.drop[0]({ preventDefault() {} });
+  assert.deepEqual(editRow.children.map(col => col.attr["data-source"]), ["obsidian", "vault", "environment"]);
+  assert.deepEqual(editRow.children.map(col => col.attr["data-priority"]), ["1", "2", "3"]);
   assert.equal(Setting.instances.findLast(s => s.name === "In use").desc, "Obsidian secret (example-token)");
-  await Setting.instances.findLast(s => !s.name && s.controls?.[0]?.click).controls[0].click();
+  await Setting.instances.findLast(s => !s.name && s.controls?.[0]?.text === "Save").controls[0].click();
   assert.equal(settings.chatKey, "from-keychain");
   assert.deepEqual(settings.modelProviders[1].credentialOrder, ["obsidian", "vault", "environment"]);
 });

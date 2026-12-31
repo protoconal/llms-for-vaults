@@ -67,6 +67,86 @@ body {
   padding-left: 12px;
   margin-bottom: 12px;
 }
+.llms-credential-sources {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.llms-credential-source {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--background-modifier-border);
+  border-top: 3px solid var(--background-modifier-border);
+  border-radius: 6px;
+  background: var(--background-secondary);
+  min-width: 0;
+  cursor: grab;
+  transition: border-color 120ms ease, opacity 120ms ease;
+}
+.llms-credential-source:active {
+  cursor: grabbing;
+}
+.llms-credential-source.is-priority-1 {
+  border-top-color: var(--llms-text-success);
+}
+.llms-credential-source.is-priority-2 {
+  border-top-color: var(--color-yellow, var(--llms-text-warning));
+}
+.llms-credential-source.is-priority-3 {
+  border-top-color: var(--llms-text-error);
+}
+.llms-credential-source.is-active {
+  box-shadow: inset 0 0 0 1px var(--interactive-accent);
+}
+.llms-credential-source.is-dragging {
+  opacity: 0.55;
+}
+.llms-credential-source.is-drag-over {
+  border-style: dashed;
+  border-color: var(--interactive-accent);
+}
+.llms-credential-source-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.llms-credential-source-title {
+  font-size: var(--font-ui-small);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.llms-credential-source-grip {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  user-select: none;
+  line-height: 1;
+}
+.llms-credential-source-status {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+}
+.llms-credential-source-status.is-found {
+  color: var(--llms-text-success);
+}
+.llms-credential-source-status.is-missing,
+.llms-credential-source-status.is-locked {
+  color: var(--llms-text-warning);
+}
+.llms-credential-source-button {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+@media (max-width: 560px) {
+  .llms-credential-sources {
+    grid-template-columns: 1fr;
+  }
+}
 .llms-tabs {
   display: flex;
   flex-wrap: wrap;
