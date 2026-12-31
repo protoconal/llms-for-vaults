@@ -7,6 +7,7 @@ const TOOL_NAMES = getToolDefinitions().map(tool => tool.function.name);
 const PANEL_TEXT_SIZES = [85, 100, 115, 130, 150, 175, 200];
 const DEFAULTS = {
   panelTextSize: 100,
+  openNewChat: true,
   chatProvider: "ollama",
   chatUrl: "http://127.0.0.1:11434",
   chatModel: "llama3.2",
@@ -42,6 +43,10 @@ const DEFAULTS = {
   // migration can tell when it has never been set.
   credentialOrder: ["vault", "obsidian", "environment"],
   chromaVaultToken: "",
+  chromaVaultTokenSealed: "",
+  // Encryption of vault keys (see vault-crypto.js): null when off. vaultKeyFile is the optional password file.
+  vaultEncryption: null,
+  vaultKeyFile: "",
   chromaCredentialOrder: null,
   chromaTenant: "default_tenant",
   chromaDatabase: "default_database",

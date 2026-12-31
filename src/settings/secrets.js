@@ -10,6 +10,8 @@ const { environmentCredential } = require("./env-keys");
 const CURRENT_PREFIX = "llms-for-vaults-";
 const PROVIDER_PREFIX = `${CURRENT_PREFIX}provider-`;
 const SETTING_PREFIX = `${CURRENT_PREFIX}setting-`;
+// Where vault-crypto.js remembers the vault encryption key on this device; never offered as a credential.
+const REMEMBERED_KEY_ID = `${CURRENT_PREFIX}vault-encryption-key`;
 const CREDENTIAL_SOURCES = Object.freeze(["vault", "obsidian", "environment"]);
 const MODEL_KINDS = ["chat", "embedding"];
 // Host labels too generic to identify a provider when matching Keychain entry names.
@@ -127,7 +129,7 @@ function matchingSecrets(app, provider) {
   catch { return []; }
   const tokens = providerTokens(provider);
   return (Array.isArray(ids) ? ids : [])
-    .filter(id => typeof id === "string" && id !== provider.secretName && !id.startsWith(PROVIDER_PREFIX) &&
+    .filter(id => typeof id === "string" && id !== provider.secretName && id !== REMEMBERED_KEY_ID && !id.startsWith(PROVIDER_PREFIX) &&
       tokens.some(token => id.toLowerCase().includes(token)) && readSecret(app, id))
     .sort();
 }
@@ -168,11 +170,22 @@ function migrateCredentials(settings, app) {
   return changed;
 }
 
-// The object written to data.json: resolved credentials are left out. Vault keys are saved, by the user's choice.
+// The object written to data.json: resolved credentials are left out. Vault keys are saved, by the user's choice:
+// as plaintext, or with encryption on (see vault-crypto.js) only as ciphertext. A plaintext key that has no
+// ciphertext yet (encryption on but still locked) is kept rather than lost; the next save after unlocking seals it.
 function persistableSettings(settings) {
   const { chatKey: _chatKey, embeddingKey: _embeddingKey, chromaToken: _chromaToken, ...saved } = settings;
-  saved.modelProviders = (settings.modelProviders || []).map(({ key: _key, ...rest }) => rest);
-  return saved;
+  const encrypted = Boolean(settings.vaultEncryption);
+  const vaultValue = (holder, field, sealedField) => {
+    const result = { ...holder };
+    if (!encrypted) delete result[sealedField];
+    else if (result[sealedField] || !result[field]) delete result[field];
+    if (encrypted && !result[sealedField]) delete result[sealedField];
+    return result;
+  };
+  saved.modelProviders = (settings.modelProviders || [])
+    .map(({ key: _key, ...rest }) => vaultValue(rest, "vaultKey", "vaultKeySealed"));
+  return vaultValue(saved, "chromaVaultToken", "chromaVaultTokenSealed");
 }
 
 // Blanks the Keychain entry this plugin created for a removed provider (secret storage cannot delete entries).
@@ -188,4 +201,4 @@ function clearProviderSecret(app, provider, settings) {
 
 module.exports = { CREDENTIAL_SOURCES, chromaCandidates, chromaCredential, clearProviderSecret, effectiveOrder,
   matchingSecrets, migrateCredentials, normalizeOrder, persistableSettings, providerCandidates, providerCredential,
-  providerSecretId, refreshCredentials, secureStorageAvailable, settingSecretId };
+  REMEMBERED_KEY_ID, providerSecretId, refreshCredentials, secureStorageAvailable, settingSecretId };

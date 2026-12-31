@@ -29,6 +29,15 @@ class Setting {
     this.button = button;
     return this;
   }
+  addToggle(callback) {
+    const toggle = {
+      setValue(value) { this.value = value; return this; },
+      onChange(change) { this.change = change; return this; }
+    };
+    callback(toggle);
+    this.toggle = toggle;
+    return this;
+  }
 }
 Setting.instances = [];
 
@@ -112,4 +121,16 @@ test("the Panels text size is saved before refreshing views and restored if savi
   assert.equal(dropdown.value, "85");
   assert.deepEqual(shown, [85]);
   assert.match(obsidian.Notice.messages[0], /storage unavailable/);
+});
+
+test("new chat navigation setting is enabled by default and persisted", async () => {
+  Setting.instances = [];
+  let saved;
+  const plugin = { settings: {}, async saveSettings() { saved = this.settings.openNewChat; } };
+  const settings = new LLMSettings({ vault: {} }, plugin);
+  settings.toggle(container(), "Open newly created chats", "", "openNewChat");
+  const toggle = Setting.instances[0].toggle;
+  assert.equal(toggle.value, true);
+  await toggle.change(false);
+  assert.equal(saved, false);
 });

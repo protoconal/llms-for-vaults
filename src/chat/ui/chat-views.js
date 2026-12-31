@@ -67,7 +67,14 @@ class ChatSessionsView extends PanelView {
     await this.manager.ready;
     this.component = mount(ChatSessionsPanel, {
       target: this.contentEl,
-      props: { manager: this.manager, openChat: () => this.plugin.openChat() }
+      props: {
+        manager: this.manager,
+        openChat: () => this.plugin.openChat(),
+        createChat: async () => {
+          await this.manager.create();
+          if (this.plugin.settings.openNewChat !== false) await this.plugin.openChat();
+        }
+      }
     });
   }
 }

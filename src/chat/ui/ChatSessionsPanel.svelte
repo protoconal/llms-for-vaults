@@ -1,5 +1,5 @@
 <script>
-  let { manager, openChat } = $props();
+  let { manager, openChat, createChat } = $props();
   let state = $state(snapshot());
   let working = $state(false);
   let error = $state("");
@@ -58,7 +58,7 @@
       <h2>Chat sessions</h2>
       <p>Pick up a conversation or start something new.</p>
     </div>
-    <button class="new-chat" disabled={working || state.loading || !!state.error} onclick={() => act(() => manager.create())}>+ New chat</button>
+    <button class="new-chat" disabled={working || state.loading || !!state.error} onclick={() => act(createChat)}>+ New chat</button>
   </header>
 
   {#if state.loading}

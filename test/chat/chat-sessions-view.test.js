@@ -54,3 +54,42 @@ test("chat and sessions views share a manager and the sessions pane is reused", 
   await plugin.openSkills();
   assert.equal(revealed.at(-1), leaves.get("llms-skills"));
 });
+
+test("creating a session opens it only when the behavior is enabled", async () => {
+  let props;
+  const { ChatSessionsView } = requireWithMocks("src/chat/ui/chat-views", {
+    obsidian: createObsidianMock(),
+    svelte: { mount: (_component, options) => { props = options.props; return {}; }, unmount() {} },
+    "ChatManagerPanel.svelte": { default: {} },
+    "ChatSessionsPanel.svelte": { default: {} },
+    "SkillsPanel.svelte": { default: {} }
+  });
+  const calls = [];
+  const manager = {
+    ready: Promise.resolve(),
+    async create() { calls.push("create"); }
+  };
+  const plugin = {
+    chatManager: manager,
+    settings: { openNewChat: true },
+    async openChat() { calls.push("open"); }
+  };
+  const view = new ChatSessionsView({}, plugin);
+  view.contentEl = {};
+  view.prepare = () => {};
+  await view.onOpen();
+
+  await props.createChat();
+  assert.deepEqual(calls, ["create", "open"]);
+  plugin.settings.openNewChat = false;
+  await props.createChat();
+  assert.deepEqual(calls, ["create", "open", "create"]);
+  manager.create = async () => { throw new Error("Cannot save session"); };
+  await assert.rejects(props.createChat(), /Cannot save session/);
+  assert.deepEqual(calls, ["create", "open", "create"]);
+  manager.create = async () => { calls.push("create"); };
+  plugin.settings.openNewChat = true;
+  plugin.openChat = async () => { throw new Error("Cannot open chat"); };
+  await assert.rejects(props.createChat(), /Cannot open chat/);
+  assert.deepEqual(calls, ["create", "open", "create", "create"]);
+});

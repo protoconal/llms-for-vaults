@@ -177,6 +177,7 @@ class LLMSettings extends PluginSettingTab {
     this.number(el, t("settings.chat.testMaxTokensName"), t("settings.chat.testMaxTokensDesc"), "testChatMaxTokens", true);
     this.testConnection(el, "chat");
     new Setting(el).setName(t("settings.chat.chatHeading")).setHeading();
+    this.toggle(el, t("settings.chat.openNewChatName"), t("settings.chat.openNewChatDesc"), "openNewChat");
     this.number(el, t("settings.chat.maxReplyTokensName"), t("settings.chat.maxReplyTokensDesc"), "chatMaxTokens", true);
     this.number(el, t("settings.chat.requestTimeoutName"), t("settings.chat.requestTimeoutDesc"), "requestTimeoutSeconds", true);
     this.number(el, t("settings.chat.contextTokensName"), t("settings.chat.contextTokensDesc"), "chatContextTokens", true);

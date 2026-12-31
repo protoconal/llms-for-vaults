@@ -90,6 +90,8 @@ Enter a literal phrase in the chat input and choose **Search vault text** for a 
 
 Open **Sessions** at the top of chat, or use **Open LLM chat sessions**, to create, open, rename or delete conversations. Each chat has its own conversation, queue and usage totals. Switching chats does not stop a running request in another chat.
 
+New chats open automatically when created from Sessions. Turn off **Open newly created chats** under Settings → Chat to remain in the Sessions panel.
+
 Use **Branch** on a completed response to start an independent chat from that point. Finish or remove queued work first; the original does not need to be saved, so a branch can itself be branched straight away. Responses from older chats without recorded turn boundaries have no **Branch** button. A branch starts with an empty queue, new usage totals and no session-specific tool or privacy approvals; linked attachment notes are shared, not copied. The branch is saved as a session immediately and gets its own archive when saved or continued.
 
 The branch rebuilds model history from the full messages up to the chosen response rather than reusing a summary that might include later turns. Its context may therefore differ from the original chat's compacted context and may need compaction before the next request.

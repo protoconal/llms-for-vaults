@@ -54,6 +54,8 @@
   "settings.chat.testMaxTokensName": "Test connection max tokens",
   "settings.chat.testMaxTokensDesc": "Token cap for Test chat API (default 256; 0 leaves it to the provider). Reasoning models need budget for thinking plus output.",
   "settings.chat.chatHeading": "Chat",
+  "settings.chat.openNewChatName": "Open newly created chats",
+  "settings.chat.openNewChatDesc": "Switch to the new chat after creating it in the Chat sessions panel.",
   "settings.chat.maxReplyTokensName": "Max reply tokens",
   "settings.chat.maxReplyTokensDesc": "Caps chat reply length; 0 leaves it to the provider.",
   "settings.chat.requestTimeoutName": "Request timeout (seconds)",
