@@ -129,7 +129,7 @@ class ProviderModal extends Modal {
       get secretName() { return provider.secretName; }, set secretName(value) { provider.secretName = value; },
       get vaultValue() { return provider.vaultKey; }, set vaultValue(value) { provider.vaultKey = value; },
       get order() { return provider.credentialOrder; }, set order(value) { provider.credentialOrder = value; },
-      candidates: () => providerCandidates(this.app, settings, provider, "chat"),
+      candidates: () => providerCandidates(this.app, settings, provider),
       matches: () => matchingSecrets(this.app, provider)
     });
     for (const [kind, label] of [["chat", t("settings.providers.chatModelsName")], ["embedding", t("settings.providers.embeddingModelsName")]]) {
@@ -195,7 +195,7 @@ function providersTab(el, plugin, refresh) {
     setting.addButton(button => button.setButtonText(t("settings.providers.addModelsButton")).onClick(async () => {
       button.setDisabled(true).setButtonText(t("settings.providers.loadingModels"));
       try {
-        const discovered = await fetchProviderModels(provider, providerCredential(plugin.app, plugin.settings, provider, "chat").value);
+        const discovered = await fetchProviderModels(provider, providerCredential(plugin.app, plugin.settings, provider).value);
         new DiscoverModelsModal(plugin.app, plugin, provider, discovered, refresh).open();
       } catch (error) {
         new Notice(t("settings.providers.fetchModelsFailed", { provider: provider.name, error: error.message }), 10000);

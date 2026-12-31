@@ -71,9 +71,17 @@ function firstCredential(candidates) {
   return candidates.find(candidate => candidate.value) || { source: "", value: "", detail: "" };
 }
 
+// Without a `kind` (model discovery and the provider dialog, which serve both kinds), the environment source is
+// the chat variable for the provider's URL or, failing that, the embedding one.
+function providerEnvironment(provider, kind) {
+  if (kind) return environmentCredential(kind, provider.url);
+  const chat = environmentCredential("chat", provider.url);
+  return chat.value ? chat : environmentCredential("embedding", provider.url);
+}
+
 function providerCandidates(app, settings, provider, kind) {
   return credentialCandidates(app, { order: effectiveOrder(settings, provider.credentialOrder), secretName: provider.secretName,
-    vaultValue: provider.vaultKey, environment: environmentCredential(kind, provider.url) });
+    vaultValue: provider.vaultKey, environment: providerEnvironment(provider, kind) });
 }
 
 function providerCredential(app, settings, provider, kind) {

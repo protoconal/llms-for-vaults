@@ -132,3 +132,18 @@ test("selected providers get their stored key, falling back to the environment, 
     Object.assign(process.env, original);
   }
 });
+
+test("model discovery falls back to the embedding environment key when no chat key applies", t => {
+  const original = { ...process.env };
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in original)) delete process.env[key];
+    Object.assign(process.env, original);
+  });
+  for (const name of ["LLM_CHAT_KEY", "LLM_CHAT_URL", "OPENROUTER_API_KEY"]) delete process.env[name];
+  process.env.LLM_EMBEDDING_KEY = "embed-env";
+  process.env.LLM_EMBEDDING_URL = "https://example.com/v1";
+  const target = provider({ credentialOrder: null });
+  const settings = { credentialOrder: ["vault", "obsidian", "environment"] };
+  assert.equal(providerCredential({}, settings, target, "chat").value, "", "chat requests get no embedding key");
+  assert.deepEqual(providerCredential({}, settings, target), { source: "environment", value: "embed-env", detail: "LLM_EMBEDDING_KEY" });
+});
