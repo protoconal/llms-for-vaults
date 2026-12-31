@@ -228,6 +228,8 @@ body {
 .llms-job-path { flex: 1 1 12ch; min-width: 0; overflow-wrap: anywhere; }
 .llms-job-folder { color: var(--text-muted); }
 .llms-job-name { font-weight: var(--font-medium); }
+.llms-job-priority { flex: none; font-size: var(--llms-job-small); }
+.llms-job-priority[hidden] { display: none; }
 .llms-job-error { margin: 6px 0 0; color: var(--llms-text-error); font-size: var(--llms-job-smaller); overflow-wrap: anywhere; }
 .llms-job-error:empty { display: none; }
 

@@ -12,9 +12,11 @@ test("tool registry exposes only tools with a handler and validates arguments pe
   assert.deepEqual(availableTools({}), []);
   assert.deepEqual(availableTools({ readFile() {}, askUser() {} }).map(tool => tool.function.name), ["vault_read_file", "ask_user"]);
   assert.ok(chatInputEstimate([], { readFile() {} }) > chatInputEstimate([]));
-  assert.equal(getToolDefinitions().length, 7);
+  assert.equal(getToolDefinitions().length, 9);
   assert.equal(toolByName("ask_user").interactive, true);
   assert.equal(toolByName("vault_read_file").parse({ path: "a.md" }).offset, 0);
+  assert.deepEqual(toolByName("inspect_file").parse({ path: "a.md" }), { path: "a.md" });
+  assert.deepEqual(toolByName("prioritize_embedding").parse({ path: "a.md" }), { path: "a.md" });
   assert.deepEqual(toolByName("vault_list_files").parse({}), { path: "", recursive: false });
   assert.deepEqual(toolByName("vault_list_files").parse({ path: "fold1", recursive: true }), { path: "fold1", recursive: true });
   assert.throws(() => toolByName("vault_list_files").parse({ recursive: "yes" }), /invalid vault directory listing/);
@@ -32,6 +34,16 @@ test("built-in schemas enforce argument bounds while preserving normalization an
   const readFile = toolByName("vault_read_file").parse;
   assert.deepEqual(readFile({ path: "note.md" }), { path: "note.md", offset: 0 });
   assert.throws(() => readFile({ path: "note.md", offset: Number.MAX_SAFE_INTEGER + 1 }), /invalid vault file read/);
+
+  const inspectFile = toolByName("inspect_file").parse;
+  assert.deepEqual(inspectFile({ path: "note.md" }), { path: "note.md" });
+  assert.throws(() => inspectFile({ path: "   " }), /invalid vault file inspection/);
+  assert.throws(() => inspectFile({ path: "x".repeat(1001) }), /invalid vault file inspection/);
+
+  const prioritize = toolByName("prioritize_embedding").parse;
+  assert.deepEqual(prioritize({ path: "note.md" }), { path: "note.md" });
+  assert.throws(() => prioritize({ path: "   " }), /invalid embedding prioritization/);
+  assert.throws(() => prioritize({ path: "x".repeat(1001) }), /invalid embedding prioritization/);
 
   const readAttachment = toolByName("read_attachment").parse;
   assert.throws(() => readAttachment({ path: "note.md" }), /invalid attachment read/);

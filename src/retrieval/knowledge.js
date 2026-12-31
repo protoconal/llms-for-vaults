@@ -93,7 +93,7 @@ class KnowledgeBase {
     await this.store.upsert(chunks, vectors);
     const newIds = new Set(chunks.map(c => c.id));
     await this.store.delete(staleCandidates.filter(id => !newIds.has(id)));
-    return true;
+    return newIds;
   }
   async indexAttachment(file, requestApproval = this.requestApproval) {
     if (!file || file.extension !== "md" || isArchivePath(file.path)) throw new Error("Attachment note is unavailable.");
@@ -105,29 +105,45 @@ class KnowledgeBase {
   }
   // With `state` ({ files: { path: [mtime, size] } }) only files whose TFile.stat changed are
   // re-embedded, unless `full`; a fingerprint is recorded only after that file is fully stored.
-  async index({ state = null, full = false, destination = null, requestApproval = this.requestApproval, signal = undefined } = {}) {
-    const files = vaultFiles(this.vault, this.includeBinaryFiles);
+  async index({ state = null, full = false, destination = null, requestApproval = this.requestApproval,
+    signal = undefined, forcedFiles = [], onlyForced = false } = {}) {
+    const files = onlyForced ? [] : vaultFiles(this.vault, this.includeBinaryFiles);
     const paths = new Set(files.map(f => f.path));
     const print = f => f.stat ? [f.stat.mtime, f.stat.size] : null;
     const known = state && !full ? state.files : {};
     const changed = files.filter(f => { const p = print(f), k = known[f.path]; return !(p && k && p[0] === k[0] && p[1] === k[1]); });
-    const removed = state ? Object.keys(state.files).filter(p => !paths.has(p)) : [];
-    this.changed = changed.length;
+    const removed = state && !onlyForced ? Object.keys(state.files).filter(p => !paths.has(p)) : [];
+    forcedFiles = forcedFiles.filter(file => isSupportedFile(file, this.includeBinaryFiles));
+    this.changed = 0;
     this.skipped = 0;
-    const jobs = this.jobs ? this.jobs.begin(changed, destination) : [];
-    if (state && !full && !changed.length && !removed.length) return files.length;
+    const jobs = this.jobs?.begin(changed, destination, forcedFiles);
+    const work = jobs ? null : [...new Map([...forcedFiles, ...changed].map(file => [file.path, file])).values()];
+    if ((onlyForced || (state && !full)) && !(jobs ?? work).length && !removed.length) {
+      this.jobs?.end();
+      return files.length;
+    }
     const needsFlush = typeof this.store.flush === "function";
     let persistedFiles = needsFlush && state ? { ...state.files } : null;
+    const pendingFingerprints = needsFlush && state ? new Map() : null;
     const saving = [];
     const completeSavedJobs = () => {
+      if (pendingFingerprints) {
+        for (const [savedPath, savedFingerprint] of pendingFingerprints) {
+          if (savedFingerprint) state.files[savedPath] = savedFingerprint;
+          else delete state.files[savedPath];
+        }
+        pendingFingerprints.clear();
+      }
       for (const job of saving) this.jobs.update(job, "completed");
       saving.length = 0;
     };
     let activeJob = null;
     try {
       const existing = await this.store.list();
-      const archives = existing.filter(e => isArchivePath(e.path)).map(e => e.id);
-      if (archives.length) await this.store.delete(archives);
+      if (!onlyForced) {
+        const archives = existing.filter(e => isArchivePath(e.path)).map(e => e.id);
+        if (archives.length) await this.store.delete(archives);
+      }
       const idsByPath = new Map();
       for (const entry of existing) {
         if (typeof entry.path !== "string") continue;
@@ -136,19 +152,38 @@ class KnowledgeBase {
       }
       let lastFlush = Date.now();
       let flushCost = 0;
-      for (let index = 0; index < changed.length; index++) {
+      for (let index = 0; ; index++) {
         if (signal?.aborted) throw abortError("Indexing cancelled.");
-        const file = changed[index];
-        activeJob = jobs[index];
-        if (activeJob) this.jobs.update(activeJob, "running");
-        if (!await this.indexFile(file, idsByPath.get(file.path) || [], requestApproval, signal)) {
+        activeJob = this.jobs?.next();
+        const file = activeJob?.file ?? work?.[index];
+        if (!file) break;
+        const path = activeJob?.path ?? file.path;
+        this.changed++;
+        if (activeJob && (!isSupportedFile(file, this.includeBinaryFiles) || file.path !== path ||
+            (activeJob.forced && this.vault.getAbstractFileByPath && this.vault.getAbstractFileByPath(path) !== file))) {
           this.skipped++;
-          if (state && full) delete state.files[file.path];
+          this.jobs.update(activeJob, "skipped", "File is no longer available for indexing.");
+          activeJob = null;
+          continue;
+        }
+        if (activeJob) this.jobs.update(activeJob, "running");
+        const fingerprint = print(file);
+        const newIds = await this.indexFile(file, idsByPath.get(path) || [],
+          activeJob?.forced ? this.requestApproval : requestApproval, signal);
+        if (!newIds) {
+          this.skipped++;
+          if (state && full) delete state.files[path];
           if (activeJob) this.jobs.update(activeJob, "skipped", "Embedding content was not approved.");
           activeJob = null;
           continue;
         }
-        if (state) { const p = print(file); if (p) state.files[file.path] = p; else delete state.files[file.path]; }
+        if (activeJob?.forced) paths.add(path);
+        idsByPath.set(path, [...newIds]);
+        if (state) {
+          if (pendingFingerprints) pendingFingerprints.set(path, fingerprint);
+          else if (fingerprint) state.files[path] = fingerprint;
+          else delete state.files[path];
+        }
         if (activeJob) {
           if (needsFlush) {
             saving.push(activeJob);
@@ -164,21 +199,26 @@ class KnowledgeBase {
           await this.store.flush();
           lastFlush = Date.now();
           flushCost = lastFlush - started;
-          if (state) persistedFiles = { ...state.files };
           completeSavedJobs();
+          if (state) persistedFiles = { ...state.files };
         }
       }
-      await this.store.delete(existing.filter(e => typeof e.path === "string" && !isArchivePath(e.path) && !paths.has(e.path)).map(e => e.id));
-      for (const path of removed) delete state.files[path];
+      this.jobs?.end();
+      if (!onlyForced) {
+        await this.store.delete(existing.filter(e => typeof e.path === "string" && !isArchivePath(e.path) && !paths.has(e.path)).map(e => e.id));
+        for (const path of removed) if (!paths.has(path)) delete state.files[path];
+      }
     } catch (error) {
+      this.jobs?.end();
       if (activeJob) this.jobs.update(activeJob, "failed", error.message);
-      for (const job of jobs) if (job.status === "queued") this.jobs.update(job, "not started");
+      for (const job of jobs ?? []) if (job.status === "queued") this.jobs.update(job, "not started");
       throw error;
     } finally {
       try {
         if (needsFlush) await this.store.flush();
         completeSavedJobs();
       } catch (error) {
+        if (pendingFingerprints) pendingFingerprints.clear();
         if (state) state.files = persistedFiles;
         for (const job of saving) this.jobs.update(job, "failed", `Could not persist the index: ${error.message}`);
         // eslint-disable-next-line no-unsafe-finally -- a failed persist supersedes any earlier indexing error

@@ -1,5 +1,6 @@
 const { ItemView } = require("obsidian");
 const { renderSensitiveMatches } = require("../settings/sensitive-matches-view");
+const { t } = require("../shared/i18n");
 
 const JOBS_VIEW_TYPE = "llms-jobs";
 
@@ -14,15 +15,72 @@ class IndexJobs {
     this.views = 0;
     this.pendingApprovals = [];
     this.counts = {};
+    this.queue = null;
+    this.priority = new Set();
   }
   subscribe(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   emit(job = null) { for (const listener of this.listeners) listener(job); }
-  begin(files, destination = null) {
+  begin(files, destination = null, forcedFiles = []) {
     this.destination = destination;
-    this.items = files.map(file => ({ path: file.path, status: "queued", error: "" }));
-    this.counts = this.items.length ? { queued: this.items.length } : {};
+    this.queue = new Map();
+    this.priority.clear();
+    this.items = [];
+    this.counts = {};
+    for (const file of files) this.add(file);
+    for (const file of forcedFiles) this.add(file, true);
     this.emit();
     return this.items;
+  }
+  add(file, forced = false) {
+    let job = this.queue.get(file.path);
+    if (!job) {
+      job = { file, path: file.path, status: "queued", error: "", prioritized: false, forced: false };
+      this.queue.set(job.path, job);
+      this.items.push(job);
+      this.counts.queued = (this.counts.queued || 0) + 1;
+    }
+    if (forced) {
+      job.file = file;
+      job.forced = job.prioritized = true;
+      this.priority.add(job.path);
+    }
+    return job;
+  }
+  canPrioritize(path) {
+    return !!this.queue?.has(path) && !this.priority.has(path);
+  }
+  prioritize(path) {
+    if (!this.canPrioritize(path)) return false;
+    const job = this.queue.get(path);
+    job.prioritized = true;
+    this.priority.add(path);
+    this.emit(job);
+    return true;
+  }
+  force(file) {
+    if (!this.queue) return false;
+    const exists = this.queue.has(file.path);
+    const job = this.add(file, true);
+    this.emit(exists ? job : null);
+    return true;
+  }
+  next() {
+    const { value: path, done } = this.priority.size ? this.priority.values().next() : this.queue.keys().next();
+    if (done) return null;
+    const job = this.queue.get(path);
+    this.priority.delete(path);
+    this.queue.delete(path);
+    return job;
+  }
+  end() {
+    this.queue = null;
+    this.priority.clear();
+  }
+  latestJob(path) {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      if (this.items[i].path === path) return this.items[i];
+    }
+    return null;
   }
   update(job, status, error = "") {
     if (job.status !== status) {
@@ -133,8 +191,12 @@ class JobsView extends ItemView {
         const path = line.createEl("span", { cls: "llms-job-path", title: job.path });
         if (folder) path.createEl("span", { text: folder, cls: "llms-job-folder" });
         path.createEl("span", { text: name, cls: "llms-job-name" });
+        const priority = line.createEl("button", { cls: "llms-job-priority", attr: { type: "button" } });
+        priority.addEventListener("click", () => this.jobs.prioritize(job.path));
         const error = item.createEl("div", { text: job.error, cls: "llms-job-error" });
-        this.rows.set(job, { item, badge, error });
+        const row = { item, badge, error, priority };
+        this.rows.set(job, row);
+        this.renderPriority(job, row);
       }
     }
     root.createEl("p", { text: "Saving means embeddings are ready but waiting for the next disk write. Completed notes are stored. Unfinished notes are checked again on the next run.", cls: "llms-jobs-help" });
@@ -153,12 +215,21 @@ class JobsView extends ItemView {
       if (counts[status] > 0) this.summary.createEl("span", { text: `${counts[status]} ${status}`, cls: `llms-jobs-chip ${statusClass(status)}` });
     }
   }
+  renderPriority(job, { priority }) {
+    priority.hidden = job.status !== "queued";
+    priority.disabled = job.prioritized;
+    priority.setText(job.prioritized ? t("jobs.prioritySet") : t("jobs.prioritize"));
+    priority.setAttr("aria-label", job.prioritized
+      ? t("jobs.prioritySetFile", { path: job.path })
+      : t("jobs.prioritizeFile", { path: job.path }));
+  }
   renderJob(job) {
     const row = this.rows.get(job);
     if (!row) return;
     row.badge.setText(job.status);
     row.item.className = `llms-job ${statusClass(job.status)}`;
     row.error.setText(job.error);
+    this.renderPriority(job, row);
     this.renderSummary();
   }
 }
