@@ -24,6 +24,8 @@ const { McpConnections } = require("./mcp/connections");
 const { mcpChatTools } = require("./mcp/chat-tools");
 const { migrateModelProviders, applyModelSelection } = require("./settings/model-providers");
 const { migrateCredentials, persistableSettings, refreshCredentials } = require("./settings/secrets");
+const { VaultEncryption } = require("./settings/vault-crypto");
+const { openUnlockModal } = require("./settings/encryption-panel");
 const { SubpluginToolRegistry } = require("./tools/subplugin-registry");
 const { LocalMcpController } = require("./mcp/server-controller");
 const { CONTEXT_MODES, usesActiveNote, usesVault } = require("./chat/session/context-mode");
@@ -60,6 +62,9 @@ module.exports = class LLMPlugin extends Plugin {
     this.settings.textSearchLargeFileFallbacks = sanitizeLargeFileFallbacks(this.settings.textSearchLargeFileFallbacks);
     migrateModelProviders(this.settings);
     const hasLegacyKeys = migrateCredentials(this.settings, this.app);
+    // Encrypted vault keys start locked: they read as empty, so other credential sources apply until unlocked.
+    this.vaultEncryption = new VaultEncryption(this.app, () => this.settings, { desktop: Boolean(Platform?.isDesktopApp) });
+    this.vaultEncryption.lock();
     applyModelSelection(this.settings, "chat", this.app);
     applyModelSelection(this.settings, "embedding", this.app);
     refreshCredentials(this.settings, this.app);
@@ -92,6 +97,19 @@ module.exports = class LLMPlugin extends Plugin {
     this.addCommand({ id: "full-reindex-vault", name: "Full re-index of vault", callback: () => this.runIndex({ full: true }) });
     this.addCommand({ id: "run-skill", name: "Run skill", callback: () => this.pickSkill() });
     this.addCommand({ id: "generate-wiki", name: "Generate wiki page from active note", callback: () => this.generateWiki() });
+    this.addCommand({ id: "unlock-vault-keys", name: t("settings.encryption.unlockCommand"), checkCallback: checking => {
+      if (!this.vaultEncryption.locked) return false;
+      if (!checking) this.unlockVaultKeys();
+      return true;
+    } });
+    this.addCommand({ id: "lock-vault-keys", name: t("settings.encryption.lockCommand"), checkCallback: checking => {
+      if (this.vaultEncryption.status !== "unlocked") return false;
+      if (!checking) this.lockVaultKeys();
+      return true;
+    } });
+    if (this.vaultEncryption.enabled && this.app.workspace?.onLayoutReady) {
+      this.app.workspace.onLayoutReady(() => this.unlockVaultKeys({ startup: true }));
+    }
     if (this.app.workspace && this.app.workspace.onLayoutReady) this.app.workspace.onLayoutReady(() => this.startSqliteServer());
     this.registerInterval(setInterval(() => this.tick(), INDEX_TICK_MS));
     if (this.app.workspace && this.app.workspace.onLayoutReady) {
@@ -172,7 +190,34 @@ module.exports = class LLMPlugin extends Plugin {
     state.files = {}; state.lastFull = 0;
     await this.saveIndexState();
   }
-  async saveSettings() { await this.saveData(persistableSettings(this.settings)); }
+  async saveSettings() {
+    await this.vaultEncryption?.sealAll();
+    await this.saveData(persistableSettings(this.settings));
+  }
+  // Unlocks encrypted vault keys with the remembered key or the password file, else asks for the password.
+  async unlockVaultKeys({ startup = false } = {}) {
+    const encryption = this.vaultEncryption;
+    if (!encryption.locked) return true;
+    if (await encryption.autoUnlock()) {
+      await this.vaultKeysUnlocked();
+      return true;
+    }
+    openUnlockModal(this, { startup });
+    return false;
+  }
+  // Re-reads credentials and saves, which seals any vault key still saved as plaintext.
+  async vaultKeysUnlocked() {
+    this.refreshCredentials();
+    const unreadable = this.vaultEncryption.unreadable.size;
+    if (unreadable) new Notice(t("settings.encryption.unreadable", { count: unreadable }), 10000);
+    try { await this.saveSettings(); }
+    catch (error) { new Notice(t("settings.credentials.notSaved", { error: error.message }), 10000); }
+  }
+  lockVaultKeys() {
+    this.vaultEncryption.lock();
+    this.refreshCredentials();
+    new Notice(t("settings.encryption.lockedNotice"));
+  }
   // Re-reads credentials, so a Keychain secret edited in Obsidian's settings is used without a restart.
   refreshCredentials() { refreshCredentials(this.settings, this.app); }
   refreshPanelTextSize() {

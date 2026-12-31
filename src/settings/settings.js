@@ -15,6 +15,7 @@ const { saveSetting } = require("./save-setting");
 const { addPolicyOptions } = require("./controls");
 const { chromaCandidates, matchingSecrets } = require("./secrets");
 const { credentialControls } = require("./credential-controls");
+const { encryptionPanel } = require("./encryption-panel");
 const { isLoopbackHost } = require("../shared/loopback");
 const { approveDlp } = require("../policy/llm-dlp");
 const { isLocalEmbeddingEndpoint } = require("../retrieval/embedding-privacy");
@@ -32,6 +33,7 @@ function tabs() {
     ["embeddings", t("settings.tabs.embeddings")],
     ["providers", t("settings.tabs.providers")],
     ["storage", t("settings.tabs.storage")],
+    ["encryption", t("settings.tabs.encryption")],
     ["indexing", t("settings.tabs.indexing")],
     ["ocr", t("settings.tabs.ocr")],
     ["mcp", t("settings.tabs.mcp")],
@@ -245,6 +247,7 @@ class LLMSettings extends PluginSettingTab {
     this.testConnection(el, "embeddings");
   }
   providersTab(el) { providersTab(el, this.plugin, () => this.display()); }
+  encryptionTab(el) { encryptionPanel(el, this.plugin, () => this.display()); }
   storageTab(el) {
     const { plugin } = this;
     new Setting(el).setName(t("settings.storage.vectorStoreHeading")).setHeading();
@@ -262,6 +265,7 @@ class LLMSettings extends PluginSettingTab {
         get order() { return settings.chromaCredentialOrder; }, set order(value) { settings.chromaCredentialOrder = value; },
         candidates: () => chromaCandidates(plugin.app, settings),
         matches: () => matchingSecrets(plugin.app, { name: "chroma", url: settings.chromaUrl }),
+        vaultState: () => plugin.vaultEncryption?.status || "off",
         changed: async () => {
           plugin.refreshCredentials?.();
           try { await plugin.saveSettings(); }

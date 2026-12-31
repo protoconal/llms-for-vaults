@@ -8,11 +8,23 @@ Environment keys are never written to `data.json` or to Obsidian's secret storag
 
 Each provider's API key, and the ChromaDB token, can come from three sources:
 
-- **Vault key**: typed into the settings and saved unencrypted in the plugin's `data.json`. It travels with the vault (sync, backups, git, copies), so the vault works on another device or for another user without re-entering keys, and so does anyone who gets a copy of the vault.
+- **Vault key**: typed into the settings and saved in the plugin's `data.json`, unencrypted unless you turn on [encryption](#encrypting-vault-keys). It travels with the vault (sync, backups, git, copies), so the vault works on another device or for another user without re-entering keys, and so does anyone who gets a copy of the vault.
 - **Obsidian secret**: a named entry in Obsidian's Keychain (Settings -> Keychain; Obsidian 1.11.4 or later). It is encrypted but stored per device and per vault, so it does not sync; every plugin in the vault can read it. The plugin stores only the entry's name. Entries whose names match the provider's host or name (for example `openai-key` for `api.openai.com`) are listed as suggestions; none is used until you choose it. Edits made in Obsidian's Keychain are picked up without a restart.
 - **Environment**: the variables above.
 
 The first source in the **Credential order** that has a value is used; the settings show which one is in use. The global order (Providers tab, default: vault key, Obsidian secret, environment) applies to every provider and to ChromaDB unless one chooses its own order. To keep keys out of a shared vault, leave vault keys empty or put the Obsidian secret first. Plaintext keys from earlier versions move into the Keychain entry those versions used the first time the plugin loads.
+
+### Encrypting vault keys
+
+Settings -> Encryption can encrypt vault keys with a password, so `data.json` holds only ciphertext (AES-256-GCM, with the key derived from the password by PBKDF2-SHA256, 600,000 iterations). Turning it on encrypts the vault keys already saved; turning it off saves them unencrypted again. Keychain entries and environment variables are not affected.
+
+When the plugin loads, encrypted vault keys are locked. They are unlocked, in this order, by:
+
+1. **Remember on this device** (off by default): the derived key, kept in Obsidian's Keychain for this vault on this device. Like any Keychain entry, other plugins in the vault can read it.
+2. **Password file**: a file whose contents are the password. It can be inside the vault's config folder (for example `.obsidian/llms-for-vaults.key`), where it travels with the vault (git and file sync copy it; Obsidian Sync may not), so anyone with a copy of the vault can decrypt the keys. On desktop it can instead be an absolute path outside the vault, available only on that device. Files elsewhere in the vault are refused because search, indexing and chat tools can read them. **Create** writes a file with a random password; then turn encryption on, or change the password, with **Use password file**.
+3. **The password**, asked for once the workspace has loaded.
+
+While locked, including after dismissing the password prompt, each credential uses the next source in its order. Run **Unlock encrypted vault keys** (or **Lock encrypted vault keys**) from the command palette at any time. There is no recovery if the password and password file are lost; enter the keys again after turning encryption off and on. Keys saved unencrypted before may remain in sync or git history, so rotate them with their providers if that matters.
 
 The plugin requires Obsidian 1.11.4 or later, and the MCP client also needs an installer whose Electron bundles Node.js 22.15 or newer (the 1.11.4 installer ships Node 22.21). The installer is updated separately from the app: if connecting to an MCP server reports that a newer Obsidian installer is needed, download the latest installer from obsidian.md.
 

@@ -82,7 +82,8 @@ test("plugin bootstraps commands and chat session can send and clear a message",
   plugin.addCommand = command => commands.push(command.id);
   plugin.app = { vault: mockVault() };
   await plugin.onload();
-  assert.deepEqual(commands, ["open-chat", "open-chat-sessions", "open-skills", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki"]);
+  assert.deepEqual(commands, ["open-chat", "open-chat-sessions", "open-skills", "open-index-jobs", "index-vault", "full-reindex-vault", "run-skill", "generate-wiki",
+    "unlock-vault-keys", "lock-vault-keys"]);
   const view = factory({}).session;
   assert.equal(view.contextMode, "active");
   view.setContext("none");

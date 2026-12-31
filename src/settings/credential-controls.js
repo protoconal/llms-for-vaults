@@ -39,7 +39,8 @@ function describeCandidate(candidate) {
 
 // Controls for one credential target (a provider or ChromaDB). `target` reads and writes its fields:
 // { secretName, vaultValue, order } with setters, plus candidates() (ranked, see credentialCandidates), matches()
-// (Keychain entries suggested for it) and changed() (called after every edit, e.g. to save).
+// (Keychain entries suggested for it), changed() (called after every edit, e.g. to save) and vaultState() (whether
+// vault keys are encrypted: "off", "locked" or "unlocked"; see vault-crypto.js).
 function credentialControls(el, app, target) {
   const secure = secureStorageAvailable(app);
   let status = null;
@@ -74,10 +75,15 @@ function credentialControls(el, app, target) {
     }
   }
 
-  new Setting(el).setName(t("settings.credentials.vaultName")).setDesc(t("settings.credentials.vaultDesc"))
+  const vaultState = target.vaultState?.() || "off";
+  const vaultDesc = vaultState === "locked" ? t("settings.credentials.vaultLockedDesc")
+    : vaultState === "unlocked" ? t("settings.credentials.vaultEncryptedDesc") : t("settings.credentials.vaultDesc");
+  new Setting(el).setName(t("settings.credentials.vaultName")).setDesc(vaultDesc)
     .addText(text => {
       text.inputEl.type = "password";
       text.setValue(target.vaultValue || "").onChange(value => { target.vaultValue = value.trim(); return update(); });
+      // While locked the field is empty; editing it would replace the encrypted key.
+      if (vaultState === "locked") text.setDisabled(true);
     });
 
   const environment = target.candidates().find(candidate => candidate.source === "environment");

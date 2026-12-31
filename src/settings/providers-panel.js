@@ -130,7 +130,8 @@ class ProviderModal extends Modal {
       get vaultValue() { return provider.vaultKey; }, set vaultValue(value) { provider.vaultKey = value; },
       get order() { return provider.credentialOrder; }, set order(value) { provider.credentialOrder = value; },
       candidates: () => providerCandidates(this.app, settings, provider),
-      matches: () => matchingSecrets(this.app, provider)
+      matches: () => matchingSecrets(this.app, provider),
+      vaultState: () => this.plugin.vaultEncryption?.status || "off"
     });
     for (const [kind, label] of [["chat", t("settings.providers.chatModelsName")], ["embedding", t("settings.providers.embeddingModelsName")]]) {
       const property = `${kind}Models`;

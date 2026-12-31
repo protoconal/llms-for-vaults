@@ -99,6 +99,12 @@ function keyFileLocation(path, configDir, desktop) {
   return { kind: "vault", path: normalized };
 }
 
+function keyFileError(code) {
+  if (code === "externalMobile") return t("settings.encryption.error.externalMobile");
+  if (code === "relativeSegments") return t("settings.encryption.error.relativeSegments");
+  return t("settings.encryption.error.outsideConfig");
+}
+
 class VaultEncryption {
   // `getSettings` returns the live settings. `options.iterations` lowers PBKDF2 cost for tests only.
   constructor(app, getSettings, { desktop = false, iterations = ITERATIONS } = {}) {
@@ -283,7 +289,7 @@ class VaultEncryption {
   async readKeyFile() {
     const location = this.keyFileLocation();
     if (location.kind === "none") return "";
-    if (location.kind === "error") throw new Error(t(`settings.encryption.error.${location.error}`));
+    if (location.kind === "error") throw new Error(keyFileError(location.error));
     let text;
     if (location.kind === "vault") {
       const adapter = this.app.vault.adapter;
@@ -309,7 +315,7 @@ class VaultEncryption {
   async createKeyFile() {
     const location = this.keyFileLocation();
     if (location.kind === "none") throw new Error(t("settings.encryption.error.noKeyFilePath"));
-    if (location.kind === "error") throw new Error(t(`settings.encryption.error.${location.error}`));
+    if (location.kind === "error") throw new Error(keyFileError(location.error));
     if (await this.keyFileExists()) throw new Error(t("settings.encryption.error.keyFileExists"));
     const password = generatePassword();
     if (location.kind === "vault") {
@@ -332,4 +338,4 @@ function expandHome(file) {
   return /^~[\\/]/.test(file) ? require("node:path").join(require("node:os").homedir(), file.slice(2)) : file;
 }
 
-module.exports = { ITERATIONS, REMEMBERED_KEY_ID, VaultEncryption, keyFileLocation, open, seal, vaultFields };
+module.exports = { ITERATIONS, REMEMBERED_KEY_ID, VaultEncryption, keyFileError, keyFileLocation, open, seal, vaultFields };
